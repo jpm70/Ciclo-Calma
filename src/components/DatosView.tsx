@@ -7,7 +7,7 @@ import type {
   ContraceptiveMethod,
   UserSettings,
 } from '../types';
-import { formatShortDateEs } from '../utils/dates';
+import { formatShortDateEs, getTodayIso } from '../utils/dates';
 import {
   buildExportJsonString,
   mergeAppData,
@@ -27,6 +27,36 @@ interface DatosViewProps {
   onNotify: (message: string) => void;
 }
 
+/** Keeps what is being typed and only applies it when it is a value within range. */
+function NumberSetting({
+  min,
+  max,
+  value,
+  onCommit,
+}: {
+  min: number;
+  max: number;
+  value: number;
+  onCommit: (value: number) => void;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  return (
+    <input
+      type="number"
+      min={min}
+      max={max}
+      value={draft ?? value}
+      onChange={(e) => {
+        setDraft(e.target.value);
+        const v = Number(e.target.value);
+        if (e.target.value !== '' && Number.isInteger(v) && v >= min && v <= max) onCommit(v);
+      }}
+      onBlur={() => setDraft(null)}
+      className="w-full px-3 py-2 text-[14px] font-mono tabular-nums bg-white dark:bg-[#1B2630] border border-[#CBD2DA] dark:border-[#30404D] rounded-lg text-[#14212B] dark:text-[#EAF0F5]"
+    />
+  );
+}
+
 export function DatosView({
   data,
   backupReminder,
@@ -44,7 +74,10 @@ export function DatosView({
   const [pendingFilename, setPendingFilename] = useState<string | null>(null);
   const [showPasteBox, setShowPasteBox] = useState(false);
   const [pastedJson, setPastedJson] = useState('');
-  const [confirmClear, setConfirmClear] = useState(false);
+  const [confirming, setConfirming] = useState<'clear' | 'demo' | null>(null);
+  const hasOwnRecords =
+    !data.isDemoData &&
+    data.migraines.length + data.cycles.length + (data.dailyLogs?.length ?? 0) > 0;
 
   const exportString = buildExportJsonString(data);
   const exportSizeKb = (new Blob([exportString]).size / 1024).toFixed(1);
@@ -54,7 +87,7 @@ export function DatosView({
     CONTRACEPTIVE_METHODS[0];
 
   const lastExportLabel = data.lastExportedAt
-    ? formatShortDateEs(data.lastExportedAt.slice(0, 10))
+    ? formatShortDateEs(getTodayIso(new Date(data.lastExportedAt)))
     : 'Aún sin exportar';
 
   const parseAndStageJson = (rawText: string, sourceLabel: string) => {
@@ -102,7 +135,6 @@ export function DatosView({
     onReplaceData(
       {
         ...pendingImport,
-        isDemoData: false,
         lastExportedAt: data.lastExportedAt,
         changesSinceExport: (data.changesSinceExport ?? 0) + 1,
       },
@@ -138,7 +170,8 @@ export function DatosView({
         </h1>
         <p className="text-[14px] text-[#556270] dark:text-[#9BA8B4] mt-1 max-w-2xl">
           Todos tus registros se guardan únicamente en el almacenamiento local de este navegador.
-          Exporta un archivo JSON para trasladarlos a otro navegador o dispositivo.
+          Exporta un archivo JSON para guardarlos a salvo o
+          llevarlos a otro dispositivo: si borras los datos del navegador, se pierden.
         </p>
       </div>
 
@@ -369,8 +402,8 @@ export function DatosView({
             Contexto hormonal y parámetros de análisis
           </h2>
           <p className="text-[13.5px] text-[#556270] dark:text-[#9BA8B4] mt-1 max-w-2xl">
-            Ajusta tu método hormonal actual, el rango de la ventana menstrual (por defecto -2 a
-            +3 días del Día 1) y el umbral mensual de medicación aguda.
+            Ajusta tu método hormonal actual, el rango de la ventana menstrual (por defecto, 2 días antes y
+            2 después del Día 1, como en la ICHD-3) y el umbral mensual de medicación aguda.
           </p>
         </div>
 
@@ -404,19 +437,14 @@ export function DatosView({
             <span className="text-[12.5px] font-medium text-[#556270] dark:text-[#9BA8B4]">
               Aviso de medicación aguda (días / mes)
             </span>
-            <input
-              type="number"
+            <NumberSetting
               min={4}
               max={20}
               value={data.settings.medicationWarningDays ?? 10}
-              onChange={(e) => {
-                const v = Math.min(20, Math.max(4, Number(e.target.value) || 10));
-                onUpdateSettings({ ...data.settings, medicationWarningDays: v });
-              }}
-              className="w-full px-3 py-2 text-[14px] font-mono tabular-nums bg-white dark:bg-[#1B2630] border border-[#CBD2DA] dark:border-[#30404D] rounded-lg text-[#14212B] dark:text-[#EAF0F5]"
+              onCommit={(v) => onUpdateSettings({ ...data.settings, medicationWarningDays: v })}
             />
             <span className="block text-[12px] text-[#788492] dark:text-[#7E8E9B]">
-              Se suele vigilar a partir de 10 días/mes para prevenir cefalea por uso excesivo.
+              Referencia ICHD-3: 10 días/mes con triptanes o combinados y 15 con analgésicos simples.
             </span>
           </label>
         </div>
@@ -426,16 +454,11 @@ export function DatosView({
             <span className="text-[12.5px] font-medium text-[#556270] dark:text-[#9BA8B4]">
               Días antes del Día 1
             </span>
-            <input
-              type="number"
+            <NumberSetting
               min={0}
               max={5}
               value={data.settings.windowDaysBefore}
-              onChange={(e) => {
-                const v = Math.min(5, Math.max(0, Number(e.target.value) || 0));
-                onUpdateSettings({ ...data.settings, windowDaysBefore: v });
-              }}
-              className="w-full px-3 py-2 text-[14px] font-mono tabular-nums bg-white dark:bg-[#1B2630] border border-[#CBD2DA] dark:border-[#30404D] rounded-lg text-[#14212B] dark:text-[#EAF0F5]"
+              onCommit={(v) => onUpdateSettings({ ...data.settings, windowDaysBefore: v })}
             />
           </label>
 
@@ -443,16 +466,11 @@ export function DatosView({
             <span className="text-[12.5px] font-medium text-[#556270] dark:text-[#9BA8B4]">
               Días después del Día 1
             </span>
-            <input
-              type="number"
+            <NumberSetting
               min={1}
               max={7}
               value={data.settings.windowDaysAfter}
-              onChange={(e) => {
-                const v = Math.min(7, Math.max(1, Number(e.target.value) || 3));
-                onUpdateSettings({ ...data.settings, windowDaysAfter: v });
-              }}
-              className="w-full px-3 py-2 text-[14px] font-mono tabular-nums bg-white dark:bg-[#1B2630] border border-[#CBD2DA] dark:border-[#30404D] rounded-lg text-[#14212B] dark:text-[#EAF0F5]"
+              onCommit={(v) => onUpdateSettings({ ...data.settings, windowDaysAfter: v })}
             />
           </label>
 
@@ -460,16 +478,11 @@ export function DatosView({
             <span className="text-[12.5px] font-medium text-[#556270] dark:text-[#9BA8B4]">
               Ciclo de referencia (días)
             </span>
-            <input
-              type="number"
+            <NumberSetting
               min={20}
               max={45}
               value={data.settings.defaultCycleLength}
-              onChange={(e) => {
-                const v = Math.min(45, Math.max(20, Number(e.target.value) || 28));
-                onUpdateSettings({ ...data.settings, defaultCycleLength: v });
-              }}
-              className="w-full px-3 py-2 text-[14px] font-mono tabular-nums bg-white dark:bg-[#1B2630] border border-[#CBD2DA] dark:border-[#30404D] rounded-lg text-[#14212B] dark:text-[#EAF0F5]"
+              onCommit={(v) => onUpdateSettings({ ...data.settings, defaultCycleLength: v })}
             />
           </label>
 
@@ -477,16 +490,11 @@ export function DatosView({
             <span className="text-[12.5px] font-medium text-[#556270] dark:text-[#9BA8B4]">
               Duración media de sangrado
             </span>
-            <input
-              type="number"
+            <NumberSetting
               min={2}
               max={10}
               value={data.settings.defaultPeriodLength}
-              onChange={(e) => {
-                const v = Math.min(10, Math.max(2, Number(e.target.value) || 5));
-                onUpdateSettings({ ...data.settings, defaultPeriodLength: v });
-              }}
-              className="w-full px-3 py-2 text-[14px] font-mono tabular-nums bg-white dark:bg-[#1B2630] border border-[#CBD2DA] dark:border-[#30404D] rounded-lg text-[#14212B] dark:text-[#EAF0F5]"
+              onCommit={(v) => onUpdateSettings({ ...data.settings, defaultPeriodLength: v })}
             />
           </label>
         </div>
@@ -523,31 +531,34 @@ export function DatosView({
           <div className="flex flex-wrap items-center gap-2.5">
             <button
               type="button"
-              onClick={onLoadDemo}
+              onClick={() => (hasOwnRecords ? setConfirming('demo') : onLoadDemo())}
               className="inline-flex items-center gap-2 px-3.5 py-2 text-[13px] font-medium text-[#14212B] dark:text-[#EAF0F5] bg-white dark:bg-[#1B2630] border border-[#CBD2DA] dark:border-[#30404D] rounded-lg hover:bg-[#F0F2F5] dark:hover:bg-[#24313C] transition-colors whitespace-nowrap"
             >
               <RotateCcw className="w-3.5 h-3.5 text-[#556270] dark:text-[#9BA8B4]" aria-hidden="true" />
               Cargar datos de ejemplo
             </button>
 
-            {confirmClear ? (
-              <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[#FDF0EF] dark:bg-[#3A1E1C] border border-[#F3C5C1] dark:border-[#6A2E29]">
+            {confirming ? (
+              <div className="inline-flex flex-wrap items-center gap-2 px-3 py-1.5 rounded-lg bg-[#FDF0EF] dark:bg-[#3A1E1C] border border-[#F3C5C1] dark:border-[#6A2E29]">
                 <span className="text-[12.5px] font-medium text-[#912018] dark:text-[#F8B4AE]">
-                  ¿Borrar todo?
+                  {confirming === 'demo'
+                    ? '¿Sustituir tus registros por los de ejemplo?'
+                    : '¿Borrar todos los registros?'}
                 </span>
                 <button
                   type="button"
                   onClick={() => {
-                    onClearAll();
-                    setConfirmClear(false);
+                    if (confirming === 'demo') onLoadDemo();
+                    else onClearAll();
+                    setConfirming(null);
                   }}
                   className="text-[12.5px] font-semibold text-[#B42318] dark:text-[#F89C95] hover:underline"
                 >
-                  Sí, vaciar
+                  Sí, borrar
                 </button>
                 <button
                   type="button"
-                  onClick={() => setConfirmClear(false)}
+                  onClick={() => setConfirming(null)}
                   className="text-[12.5px] text-[#556270] dark:text-[#9BA8B4] hover:text-[#14212B] dark:hover:text-white"
                 >
                   Cancelar
@@ -556,7 +567,7 @@ export function DatosView({
             ) : (
               <button
                 type="button"
-                onClick={() => setConfirmClear(true)}
+                onClick={() => setConfirming('clear')}
                 className="inline-flex items-center gap-2 px-3.5 py-2 text-[13px] font-medium text-[#B42318] dark:text-[#F89C95] bg-white dark:bg-[#1B2630] border border-[#E5B8B4] dark:border-[#6A2E29] rounded-lg hover:bg-[#FDF0EF] dark:hover:bg-[#3A1E1C] transition-colors whitespace-nowrap"
               >
                 <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />

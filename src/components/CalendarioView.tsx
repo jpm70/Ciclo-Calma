@@ -184,7 +184,7 @@ export function CalendarioView({
                   key={cell.iso}
                   type="button"
                   onClick={() => setSelectedIso(cell.iso)}
-                  aria-label={`${formatShortDateEs(cell.iso)}${ctx.isBleedingDay ? ', menstruación' : ''}${dayMigraines.length > 0 ? `, ${dayMigraines.length} crisis de migraña` : ''}${dayLog ? ', con registro diario' : ''}`}
+                  aria-label={`${formatShortDateEs(cell.iso)}${ctx.isBleedingDay ? ', menstruación' : ctx.isProjectedPeriod ? ', menstruación prevista' : ''}${dayMigraines.length > 0 ? `, ${dayMigraines.length} crisis de migraña` : ''}${dayLog ? ', con registro diario' : ''}`}
                   aria-pressed={isSelected}
                   className={`relative min-h-[76px] sm:min-h-[86px] p-1.5 sm:p-2 text-left flex flex-col justify-between transition-colors ${bgClass} ${
                     !cell.inCurrentMonth ? 'opacity-45' : ''
@@ -206,7 +206,7 @@ export function CalendarioView({
                     >
                       {cell.day}
                     </span>
-                    {ctx.cycleDay !== null && cell.inCurrentMonth && (
+                    {ctx.cycleDay !== null && !ctx.isEstimated && cell.inCurrentMonth && (
                       <span className="hidden sm:inline font-mono tabular-nums text-[10px] text-[#788492] dark:text-[#9BA8B4]">
                         D{ctx.cycleDay}
                       </span>
@@ -257,7 +257,7 @@ export function CalendarioView({
                 className="w-3 h-3 rounded-[2px] bg-[#F9ECEF] dark:bg-[#331C23] border border-[#E6C5CD] dark:border-[#63303E]"
                 aria-hidden="true"
               />
-              Menstruación
+              Menstruación («Est.»: prevista)
             </span>
             <span className="inline-flex items-center gap-1.5">
               <span
@@ -294,7 +294,8 @@ export function CalendarioView({
               style={{ color: PHASE_META[selectedContext.phase].color }}
             >
               {selectedContext.phaseLabel}
-              {selectedContext.cycleDay !== null && (
+              {selectedContext.isEstimated && ' (prevista, sin periodo registrado)'}
+              {selectedContext.cycleDay !== null && !selectedContext.isEstimated && (
                 <span className="text-[#556270] dark:text-[#9BA8B4] font-normal font-mono tabular-nums">
                   {' · '}Día {selectedContext.cycleDay} del ciclo
                 </span>
@@ -345,7 +346,7 @@ export function CalendarioView({
               </div>
               <p className="text-[13px] text-[#556270] dark:text-[#9BA8B4] mt-1 font-mono tabular-nums">
                 {formatShortDateEs(selectedCycle.startDate)}
-                {selectedCycle.endDate ? ` – ${formatShortDateEs(selectedCycle.endDate)}` : ' (en curso)'}
+                {selectedCycle.endDate ? ` – ${formatShortDateEs(selectedCycle.endDate)}` : ' (sin fecha de fin)'}
               </p>
               {selectedCycle.isWithdrawalBleeding && (
                 <p className="text-[12px] text-[#788492] dark:text-[#9BA8B4] mt-0.5">
@@ -366,11 +367,17 @@ export function CalendarioView({
                 Registro diario
               </h3>
               <p className="text-[12.5px] text-[#556270] dark:text-[#9BA8B4] mt-1 tabular-nums">
-                {selectedDaily.sleepHours !== undefined ? `Sueño ${selectedDaily.sleepHours} h` : ''}
-                {selectedDaily.stressLevel ? ` · Estrés ${selectedDaily.stressLevel}/5` : ''}
-                {selectedDaily.flowLevel && selectedDaily.flowLevel !== 'ninguno'
-                  ? ` · Flujo ${getFlowLabel(selectedDaily.flowLevel).toLowerCase()}`
-                  : ''}
+                {[
+                  selectedDaily.sleepHours !== undefined && `Sueño ${selectedDaily.sleepHours} h`,
+                  selectedDaily.stressLevel && `Estrés ${selectedDaily.stressLevel}/5`,
+                  selectedDaily.hydrationOk !== undefined &&
+                    (selectedDaily.hydrationOk ? 'Buena hidratación' : 'Baja hidratación'),
+                  selectedDaily.flowLevel &&
+                    selectedDaily.flowLevel !== 'ninguno' &&
+                    `Flujo ${getFlowLabel(selectedDaily.flowLevel).toLowerCase()}`,
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
               </p>
               {selectedDaily.prodromalSymptoms.length > 0 && (
                 <p className="text-[12.5px] text-[#14212B] dark:text-[#EAF0F5] mt-1">

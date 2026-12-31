@@ -9,7 +9,7 @@ import type {
   UserSettings,
 } from '../types';
 import { formatDayMonthEs, formatShortDateEs } from '../utils/dates';
-import { getCycleContextForDate } from '../utils/hormonalAnalysis';
+import { getCrisisContext } from '../utils/hormonalAnalysis';
 import { HormonalChart } from './HormonalChart';
 import { MonthlyTrendsChart } from './MonthlyTrendsChart';
 
@@ -19,7 +19,6 @@ interface ResumenViewProps {
   cycles: PeriodCycle[];
   settings: UserSettings;
   backupReminder: BackupReminderStatus;
-  isDemoData?: boolean;
   isDark?: boolean;
   onNewMigraine: () => void;
   onNewCycle: () => void;
@@ -34,7 +33,6 @@ export function ResumenView({
   cycles,
   settings,
   backupReminder,
-  isDemoData,
   isDark = false,
   onNewMigraine,
   onNewCycle,
@@ -64,18 +62,6 @@ export function ResumenView({
             {summary.totalMigraines} crisis · {summary.totalCycles}{' '}
             {summary.totalCycles === 1 ? 'ciclo registrado' : 'ciclos registrados'} · Ventana: -
             {settings.windowDaysBefore} a +{settings.windowDaysAfter} d
-            {isDemoData && (
-              <>
-                {' · '}
-                <button
-                  type="button"
-                  onClick={() => onNavigate('datos')}
-                  className="underline underline-offset-2 text-[#355275] dark:text-[#8FB0D6] hover:text-[#14212B] dark:hover:text-white"
-                >
-                  Datos de ejemplo activos
-                </button>
-              </>
-            )}
           </p>
         </div>
 
@@ -116,11 +102,11 @@ export function ResumenView({
               className="bg-[#FDF0EF] dark:bg-[#2F1A19] border border-[#F3C5C1] dark:border-[#6A2E29] rounded-xl px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[13px]"
             >
               <p className="text-[#912018] dark:text-[#F8B4AE]">
-                <strong className="font-semibold">Aviso de medicación aguda:</strong> llevas{' '}
+                <strong className="font-semibold">Aviso de medicación aguda:</strong> llevas al menos{' '}
                 <span className="font-mono tabular-nums font-semibold">
                   {summary.currentMonthMedication.medicatedDays} días
                 </span>{' '}
-                con analgésicos o triptanes este mes (umbral de referencia ≥{medThreshold} días).
+                con analgésicos o triptanes este mes (umbral de aviso: {medThreshold} días).
                 Coméntalo con tu médico para evitar cefalea por uso excesivo.
               </p>
               <button
@@ -190,17 +176,19 @@ export function ResumenView({
           <div className="bg-white dark:bg-[#151F27] border border-[#E3E7EC] dark:border-[#24313C] rounded-xl grid grid-cols-2 lg:grid-cols-4 overflow-hidden">
             <div className="p-5">
               <p className="text-[12px] font-medium text-[#556270] dark:text-[#9BA8B4]">
-                En ventana hormonal
+                En ventana menstrual
               </p>
               <p className="text-[28px] font-semibold text-[#B84A62] dark:text-[#E07A8E] font-mono tabular-nums leading-tight mt-1.5">
-                {summary.totalMigraines > 0 && summary.totalCycles > 0
+                {summary.hormonalCount + summary.nonHormonalCount > 0
                   ? `${summary.hormonalPercentage}%`
                   : '—'}
               </p>
               <p className="text-[12.5px] text-[#788492] dark:text-[#9BA8B4] mt-1 tabular-nums">
-                {summary.totalCycles > 0
-                  ? `${summary.hormonalCount} de ${summary.totalMigraines} crisis`
-                  : 'Falta registrar ciclos'}
+                {summary.hormonalCount + summary.nonHormonalCount > 0
+                  ? `${summary.hormonalCount} de ${summary.hormonalCount + summary.nonHormonalCount} crisis con ciclo conocido`
+                  : summary.totalMigraines > 0
+                    ? 'Falta registrar ciclos'
+                    : 'Sin crisis registradas'}
               </p>
             </div>
 
@@ -279,7 +267,7 @@ export function ResumenView({
                       ? `Día 1 est. en ${summary.daysUntilNextPeriod} ${summary.daysUntilNextPeriod === 1 ? 'día' : 'días'}`
                       : summary.daysUntilNextPeriod === 0
                         ? 'Día 1 estimado hoy'
-                        : `Día ${Math.abs(summary.daysUntilNextPeriod) + 1} del ciclo est.`}
+                        : `Día 1 esperado hace ${Math.abs(summary.daysUntilNextPeriod)} ${summary.daysUntilNextPeriod === -1 ? 'día' : 'días'}`}
                   </p>
                 )}
               </div>
@@ -514,7 +502,7 @@ export function ResumenView({
                   </thead>
                   <tbody className="divide-y divide-[#ECEFF3] dark:divide-[#24313C]">
                     {recentMigraines.map((m) => {
-                      const ctx = getCycleContextForDate(m.date, cycles, settings);
+                      const ctx = getCrisisContext(m.date, cycles, settings);
                       const phaseColor = PHASE_META[ctx.phase].color;
                       return (
                         <tr

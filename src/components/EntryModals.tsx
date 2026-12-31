@@ -19,8 +19,8 @@ import type {
   ReliefLevel,
   UserSettings,
 } from '../types';
-import { getTodayIso, isValidIsoDate } from '../utils/dates';
-import { getCycleContextForDate } from '../utils/hormonalAnalysis';
+import { formatShortDateEs, getTodayIso, isValidIsoDate } from '../utils/dates';
+import { getCrisisContext } from '../utils/hormonalAnalysis';
 
 interface MigraineModalProps {
   open: boolean;
@@ -42,7 +42,7 @@ export function MigraineModal({
   onSave,
 }: MigraineModalProps) {
   const [date, setDate] = useState(getTodayIso());
-  const [startTime, setStartTime] = useState('09:00');
+  const [startTime, setStartTime] = useState('');
   const [durationHours, setDurationHours] = useState('6');
   const [intensity, setIntensity] = useState(7);
   const [aura, setAura] = useState(false);
@@ -70,12 +70,12 @@ export function MigraineModal({
       setNotes(editing.notes ?? '');
     } else {
       setDate(initialDate ?? getTodayIso());
-      setStartTime('09:00');
+      setStartTime('');
       setDurationHours('6');
       setIntensity(7);
       setAura(false);
       setLocation('unilateral_izq');
-      setSymptoms(['Fotofobia']);
+      setSymptoms([]);
       setTriggers([]);
       setMedication('');
       setReliefLevel('no_tomo');
@@ -96,7 +96,7 @@ export function MigraineModal({
   if (!open) return null;
 
   const liveContext = isValidIsoDate(date)
-    ? getCycleContextForDate(date, cycles, settings)
+    ? getCrisisContext(date, cycles, settings)
     : null;
 
   const toggleItem = (list: string[], setter: (next: string[]) => void, value: string) => {
@@ -112,7 +112,15 @@ export function MigraineModal({
     }
     const dur = Number(durationHours);
     if (!Number.isFinite(dur) || dur <= 0 || dur > 168) {
-      setError('La duración debe estar entre 0.5 y 168 horas.');
+      setError('La duración debe estar entre 0,5 y 168 horas.');
+      return;
+    }
+    if (date > getTodayIso()) {
+      setError('La fecha de la crisis no puede ser futura.');
+      return;
+    }
+    if (medication.trim() && reliefLevel === 'no_tomo') {
+      setError('Has anotado una medicación: indica qué alivio tuviste para que cuente en el resumen.');
       return;
     }
 
@@ -139,11 +147,9 @@ export function MigraineModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="migraine-modal-title"
-      onClick={onClose}
     >
       <div
         className="bg-white dark:bg-[#151F27] w-full max-w-xl rounded-xl border border-[#E3E7EC] dark:border-[#24313C] max-h-[90vh] flex flex-col overflow-hidden"
-        onClick={(e) => e.stopPropagation()}
       >
         <div className="px-6 py-4 border-b border-[#E3E7EC] dark:border-[#24313C] flex items-center justify-between gap-4">
           <h2
@@ -180,6 +186,7 @@ export function MigraineModal({
               <input
                 type="date"
                 required
+                max={getTodayIso()}
                 value={date}
                 onChange={(e) => setDate(e.target.value)}
                 className="w-full px-3 py-2 text-[13.5px] font-mono bg-white dark:bg-[#1B2630] border border-[#CBD2DA] dark:border-[#30404D] rounded-lg text-[#14212B] dark:text-[#EAF0F5]"
@@ -358,10 +365,11 @@ export function MigraineModal({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <label className="block space-y-1">
               <span className="text-[12.5px] font-medium text-[#556270] dark:text-[#9BA8B4]">
-                Medicación tomada
+                Medicación tomada (vacío si ninguna)
               </span>
               <input
                 type="text"
+                maxLength={120}
                 value={medication}
                 onChange={(e) => setMedication(e.target.value)}
                 placeholder="Ej. Sumatriptán 50 mg, Naproxeno"
@@ -393,6 +401,7 @@ export function MigraineModal({
             </span>
             <textarea
               rows={2}
+              maxLength={600}
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
               placeholder="Detalles útiles para ti o tu neurólogo..."
@@ -425,6 +434,7 @@ interface CycleModalProps {
   open: boolean;
   initialStartDate?: string;
   editing?: PeriodCycle | null;
+  cycles: PeriodCycle[];
   onClose: () => void;
   onSave: (cycle: PeriodCycle) => void;
 }
@@ -433,6 +443,7 @@ export function CycleModal({
   open,
   initialStartDate,
   editing,
+  cycles,
   onClose,
   onSave,
 }: CycleModalProps) {
@@ -484,6 +495,21 @@ export function CycleModal({
       setError('La fecha de fin debe ser igual o posterior al inicio.');
       return;
     }
+    if (startDate > getTodayIso()) {
+      setError('El inicio del periodo no puede ser futuro.');
+      return;
+    }
+    const lastDay = endDate || startDate;
+    const overlapping = cycles.find(
+      (c) =>
+        c.id !== editing?.id && startDate <= (c.endDate ?? c.startDate) && lastDay >= c.startDate
+    );
+    if (overlapping) {
+      setError(
+        `Ya hay un periodo registrado que empieza el ${formatShortDateEs(overlapping.startDate)}. Edítalo desde Registros o el Calendario.`
+      );
+      return;
+    }
 
     onSave({
       id: editing?.id ?? `cyc-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
@@ -502,11 +528,9 @@ export function CycleModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="cycle-modal-title"
-      onClick={onClose}
     >
       <div
-        className="bg-white dark:bg-[#151F27] w-full max-w-md rounded-xl border border-[#E3E7EC] dark:border-[#24313C] overflow-hidden"
-        onClick={(e) => e.stopPropagation()}
+        className="bg-white dark:bg-[#151F27] w-full max-w-md rounded-xl border border-[#E3E7EC] dark:border-[#24313C] max-h-[90vh] flex flex-col overflow-hidden"
       >
         <div className="px-6 py-4 border-b border-[#E3E7EC] dark:border-[#24313C] flex items-center justify-between gap-4">
           <h2
@@ -525,7 +549,7 @@ export function CycleModal({
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="px-6 py-5 space-y-4">
+        <form onSubmit={handleSubmit} className="overflow-y-auto px-6 py-5 space-y-4">
           {error && (
             <div
               role="alert"
@@ -542,6 +566,7 @@ export function CycleModal({
             <input
               type="date"
               required
+              max={getTodayIso()}
               value={startDate}
               onChange={(e) => setStartDate(e.target.value)}
               className="w-full px-3 py-2 text-[13.5px] font-mono bg-white dark:bg-[#1B2630] border border-[#CBD2DA] dark:border-[#30404D] rounded-lg text-[#14212B] dark:text-[#EAF0F5]"
@@ -550,7 +575,7 @@ export function CycleModal({
 
           <label className="block space-y-1">
             <span className="text-[12.5px] font-medium text-[#556270] dark:text-[#9BA8B4]">
-              Último día (opcional si sigue en curso)
+              Último día (déjalo vacío si sigue en curso)
             </span>
             <input
               type="date"
@@ -607,6 +632,7 @@ export function CycleModal({
             </span>
             <textarea
               rows={2}
+              maxLength={400}
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
               placeholder="Ej. cólicos, retención de líquidos, cambios de ánimo..."
@@ -639,6 +665,7 @@ interface DailyLogModalProps {
   open: boolean;
   initialDate?: string;
   editing?: DailyLog | null;
+  dailyLogs: DailyLog[];
   onClose: () => void;
   onSave: (log: DailyLog) => void;
 }
@@ -647,13 +674,15 @@ export function DailyLogModal({
   open,
   initialDate,
   editing,
+  dailyLogs,
   onClose,
   onSave,
 }: DailyLogModalProps) {
   const [date, setDate] = useState(getTodayIso());
-  const [sleepHours, setSleepHours] = useState('7');
-  const [stressLevel, setStressLevel] = useState(2);
-  const [hydrationOk, setHydrationOk] = useState(true);
+  const [sleepHours, setSleepHours] = useState('');
+  // Nothing is preselected: a default would be saved as if it had been reported.
+  const [stressLevel, setStressLevel] = useState<number | undefined>(undefined);
+  const [hydrationOk, setHydrationOk] = useState<boolean | undefined>(undefined);
   const [flowLevel, setFlowLevel] = useState<DailyFlowLevel>('ninguno');
   const [prodromalSymptoms, setProdromalSymptoms] = useState<string[]>([]);
   const [notes, setNotes] = useState('');
@@ -664,16 +693,16 @@ export function DailyLogModal({
     if (editing) {
       setDate(editing.date);
       setSleepHours(editing.sleepHours !== undefined ? String(editing.sleepHours) : '');
-      setStressLevel(editing.stressLevel ?? 2);
-      setHydrationOk(editing.hydrationOk ?? true);
+      setStressLevel(editing.stressLevel);
+      setHydrationOk(editing.hydrationOk);
       setFlowLevel(editing.flowLevel ?? 'ninguno');
       setProdromalSymptoms(editing.prodromalSymptoms);
       setNotes(editing.notes ?? '');
     } else {
       setDate(initialDate ?? getTodayIso());
-      setSleepHours('7');
-      setStressLevel(2);
-      setHydrationOk(true);
+      setSleepHours('');
+      setStressLevel(undefined);
+      setHydrationOk(undefined);
       setFlowLevel('ninguno');
       setProdromalSymptoms([]);
       setNotes('');
@@ -704,6 +733,14 @@ export function DailyLogModal({
       setError('Selecciona una fecha válida.');
       return;
     }
+    if (date > getTodayIso()) {
+      setError('La fecha no puede ser futura.');
+      return;
+    }
+    if (dailyLogs.some((l) => l.date === date && l.id !== editing?.id)) {
+      setError('Ese día ya tiene un registro diario. Ábrelo desde Registros o el Calendario para cambiarlo.');
+      return;
+    }
     const parsedSleep = sleepHours.trim() === '' ? undefined : Number(sleepHours);
     if (
       parsedSleep !== undefined &&
@@ -732,11 +769,9 @@ export function DailyLogModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="daily-modal-title"
-      onClick={onClose}
     >
       <div
         className="bg-white dark:bg-[#151F27] w-full max-w-md rounded-xl border border-[#E3E7EC] dark:border-[#24313C] max-h-[90vh] flex flex-col overflow-hidden"
-        onClick={(e) => e.stopPropagation()}
       >
         <div className="px-6 py-4 border-b border-[#E3E7EC] dark:border-[#24313C] flex items-center justify-between gap-4">
           <h2
@@ -773,6 +808,7 @@ export function DailyLogModal({
               <input
                 type="date"
                 required
+                max={getTodayIso()}
                 value={date}
                 onChange={(e) => setDate(e.target.value)}
                 className="w-full px-3 py-2 text-[13.5px] font-mono bg-white dark:bg-[#1B2630] border border-[#CBD2DA] dark:border-[#30404D] rounded-lg text-[#14212B] dark:text-[#EAF0F5]"
@@ -801,7 +837,7 @@ export function DailyLogModal({
                 Nivel de estrés (1–5)
               </span>
               <span className="font-mono tabular-nums font-semibold text-[#14212B] dark:text-[#EAF0F5]">
-                {stressLevel}/5
+                {stressLevel ? `${stressLevel}/5` : 'Sin anotar'}
               </span>
             </div>
             <div className="grid grid-cols-5 gap-1.5">
@@ -810,7 +846,7 @@ export function DailyLogModal({
                   key={lv}
                   type="button"
                   aria-pressed={stressLevel === lv}
-                  onClick={() => setStressLevel(lv)}
+                  onClick={() => setStressLevel(stressLevel === lv ? undefined : lv)}
                   className={`py-2 text-[13px] font-mono font-medium rounded-lg border transition-colors ${
                     stressLevel === lv
                       ? 'bg-[#14212B] dark:bg-[#EAF0F5] text-white dark:text-[#0D141A] border-[#14212B] dark:border-[#EAF0F5]'
@@ -841,16 +877,21 @@ export function DailyLogModal({
               </select>
             </label>
 
-            <label className="flex items-center gap-2 px-3 py-2.5 rounded-lg border border-[#CBD2DA] dark:border-[#30404D] cursor-pointer">
-              <input
-                type="checkbox"
-                checked={hydrationOk}
-                onChange={(e) => setHydrationOk(e.target.checked)}
-                className="w-4 h-4 accent-[#2E7466]"
-              />
-              <span className="text-[13px] text-[#14212B] dark:text-[#EAF0F5]">
-                Buena hidratación
+            <label className="block space-y-1">
+              <span className="text-[12.5px] font-medium text-[#556270] dark:text-[#9BA8B4]">
+                Hidratación
               </span>
+              <select
+                value={hydrationOk === undefined ? '' : hydrationOk ? 'buena' : 'baja'}
+                onChange={(e) =>
+                  setHydrationOk(e.target.value === '' ? undefined : e.target.value === 'buena')
+                }
+                className="w-full px-3 py-2 text-[13px] bg-white dark:bg-[#1B2630] border border-[#CBD2DA] dark:border-[#30404D] rounded-lg text-[#14212B] dark:text-[#EAF0F5]"
+              >
+                <option value="">Sin anotar</option>
+                <option value="buena">Buena</option>
+                <option value="baja">Baja</option>
+              </select>
             </label>
           </div>
 
@@ -886,6 +927,7 @@ export function DailyLogModal({
             </span>
             <textarea
               rows={2}
+              maxLength={400}
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
               placeholder="Ej. sensación de aviso antes del dolor..."

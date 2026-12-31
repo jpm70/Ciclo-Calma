@@ -5,6 +5,7 @@ import {
   getFlowLabel,
   getIntensityLabel,
   getLocationLabel,
+  hasEstimatedPhases,
 } from '../constants';
 import type {
   DailyLog,
@@ -14,7 +15,7 @@ import type {
   UserSettings,
 } from '../types';
 import { addDays, diffDays, formatShortDateEs, getTodayIso } from '../utils/dates';
-import { getCycleContextForDate } from '../utils/hormonalAnalysis';
+import { getCrisisContext } from '../utils/hormonalAnalysis';
 
 interface RegistrosViewProps {
   migraines: MigraineRecord[];
@@ -134,7 +135,7 @@ export function RegistrosView({
           continue;
         }
 
-        const ctx = getCycleContextForDate(m.date, cycles, settings);
+        const ctx = getCrisisContext(m.date, cycles, settings);
         if (phaseFilter !== 'todas' && ctx.phase !== phaseFilter) continue;
         if (q) {
           const hay = [
@@ -193,7 +194,7 @@ export function RegistrosView({
     if ((typeFilter === 'todos' || typeFilter === 'diarios') && !hasMigraineOnlyFilter) {
       for (const d of dailyLogs) {
         if (cutoffIso && d.date < cutoffIso) continue;
-        const ctx = getCycleContextForDate(d.date, cycles, settings);
+        const ctx = getCrisisContext(d.date, cycles, settings);
         if (phaseFilter !== 'todas' && ctx.phase !== phaseFilter) continue;
         if (q) {
           const hay = [
@@ -376,9 +377,15 @@ export function RegistrosView({
                 >
                   <option value="todas">Todas las fases</option>
                   <option value="menstrual_ventana">Ventana menstrual</option>
-                  <option value="ovulatoria">Ventana ovulatoria</option>
-                  <option value="folicular">Fase folicular</option>
-                  <option value="lutea">Fase lútea</option>
+                  {hasEstimatedPhases(settings.contraceptiveMethod) ? (
+                    <>
+                      <option value="ovulatoria">Ventana ovulatoria</option>
+                      <option value="folicular">Fase folicular</option>
+                      <option value="lutea">Fase lútea</option>
+                    </>
+                  ) : (
+                    <option value="resto">Resto del ciclo</option>
+                  )}
                   <option value="sin_ciclo">Sin ciclo cercano</option>
                 </select>
               </label>
@@ -533,7 +540,7 @@ export function RegistrosView({
                             </span>
                           )}
                         </td>
-                        <td className="py-3 px-3 text-[#556270] dark:text-[#9BA8B4] max-w-[260px] truncate">
+                        <td className="py-3 px-3 text-[#556270] dark:text-[#9BA8B4] max-w-[110px] 2xl:max-w-[260px] truncate">
                           {details.length > 0 ? details.join(' · ') : getLocationLabel(m.location)}
                         </td>
                         <td className="py-3 px-3 text-right font-mono tabular-nums text-[#14212B] dark:text-[#EAF0F5] whitespace-nowrap">
@@ -606,7 +613,7 @@ export function RegistrosView({
                           Día 1 de ciclo
                           {c.flowIntensity ? ` · Flujo ${c.flowIntensity}` : ''}
                         </td>
-                        <td className="py-3 px-3 text-[#556270] dark:text-[#9BA8B4] max-w-[260px] truncate">
+                        <td className="py-3 px-3 text-[#556270] dark:text-[#9BA8B4] max-w-[110px] 2xl:max-w-[260px] truncate">
                           {c.endDate
                             ? `Hasta ${formatShortDateEs(c.endDate)}${c.notes ? ` · ${c.notes}` : ''}`
                             : c.notes || 'Sin fecha de fin registrada'}
@@ -698,7 +705,7 @@ export function RegistrosView({
                             {row.phaseLabel}
                           </span>
                         </td>
-                        <td className="py-3 px-3 text-[#556270] dark:text-[#9BA8B4] max-w-[260px] truncate">
+                        <td className="py-3 px-3 text-[#556270] dark:text-[#9BA8B4] max-w-[110px] 2xl:max-w-[260px] truncate">
                           {details.length > 0 ? details.join(' · ') : 'Seguimiento sin notas'}
                         </td>
                         <td className="py-3 px-3 text-right font-mono tabular-nums text-[#14212B] dark:text-[#EAF0F5] whitespace-nowrap">

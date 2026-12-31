@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { Download, Smartphone, WifiOff, X } from 'lucide-react';
 
 interface BeforeInstallPromptEvent extends Event {
@@ -6,8 +6,31 @@ interface BeforeInstallPromptEvent extends Event {
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform: string }>;
 }
 
+// The browser fires this once, often before the screen with the button is open: keep it here.
+let savedPrompt: BeforeInstallPromptEvent | null = null;
+const promptListeners = new Set<() => void>();
+
+function setSavedPrompt(next: BeforeInstallPromptEvent | null) {
+  savedPrompt = next;
+  promptListeners.forEach((notify) => notify());
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault();
+    setSavedPrompt(e as BeforeInstallPromptEvent);
+  });
+}
+
+function subscribeToPrompt(notify: () => void) {
+  promptListeners.add(notify);
+  return () => {
+    promptListeners.delete(notify);
+  };
+}
+
 export function usePWAInstall() {
-  const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+  const deferredPrompt = useSyncExternalStore(subscribeToPrompt, () => savedPrompt);
   const [isInstalled, setIsInstalled] = useState(false);
   const [isIOS, setIsIOS] = useState(false);
 
@@ -18,23 +41,17 @@ export function usePWAInstall() {
     setIsInstalled(isStandalone);
 
     const ua = window.navigator.userAgent.toLowerCase();
-    setIsIOS(/iphone|ipad|ipod/.test(ua));
-
-    const handleBeforeInstallPrompt = (e: Event) => {
-      e.preventDefault();
-      setDeferredPrompt(e as BeforeInstallPromptEvent);
-    };
+    // iPadOS presents itself as a Mac, but no Mac has a touch screen.
+    setIsIOS(/iphone|ipad|ipod/.test(ua) || (/macintosh/.test(ua) && navigator.maxTouchPoints > 1));
 
     const handleAppInstalled = () => {
       setIsInstalled(true);
-      setDeferredPrompt(null);
+      setSavedPrompt(null);
     };
 
-    window.addEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
     window.addEventListener('appinstalled', handleAppInstalled);
 
     return () => {
-      window.removeEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
       window.removeEventListener('appinstalled', handleAppInstalled);
     };
   }, []);
@@ -43,9 +60,9 @@ export function usePWAInstall() {
     if (!deferredPrompt) return false;
     await deferredPrompt.prompt();
     const { outcome } = await deferredPrompt.userChoice;
+    setSavedPrompt(null); // solo se puede usar una vez
     if (outcome === 'accepted') {
       setIsInstalled(true);
-      setDeferredPrompt(null);
       return true;
     }
     return false;
@@ -58,7 +75,9 @@ export function PWAInstallButton({ compact = false }: { compact?: boolean }) {
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const [showIOSGuide, setShowIOSGuide] = useState(false);
 
-  if (isInstalled) return null;
+  if (isInstalled) {
+    return compact ? null : <InstallText>Ya la estás usando como aplicación instalada.</InstallText>;
+  }
 
   if (isInstallable) {
     return (
@@ -138,7 +157,16 @@ export function PWAInstallButton({ compact = false }: { compact?: boolean }) {
     );
   }
 
-  return null;
+  return compact ? null : (
+    <InstallText>
+      Abre el menú del navegador y elige <strong>Instalar aplicación</strong> o{' '}
+      <strong>Añadir a pantalla de inicio</strong>.
+    </InstallText>
+  );
+}
+
+function InstallText({ children }: { children: ReactNode }) {
+  return <p className="text-[13px] text-[#556270] dark:text-[#9BA8B4]">{children}</p>;
 }
 
 export function OfflineIndicator() {
@@ -166,7 +194,7 @@ export function OfflineIndicator() {
       className="no-print fixed bottom-20 lg:bottom-5 left-4 z-50 inline-flex items-center gap-2 rounded-lg bg-[#B45309] text-white px-3.5 py-2 text-[12.5px] font-medium shadow-md"
     >
       <WifiOff className="w-3.5 h-3.5" aria-hidden="true" />
-      Sin conexión — Tus datos siguen disponibles en local.
+      Sin conexión: puedes seguir registrando.
     </div>
   );
 }

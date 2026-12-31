@@ -11,7 +11,7 @@ export const DEFAULT_SETTINGS: UserSettings = {
   defaultCycleLength: 28,
   defaultPeriodLength: 5,
   windowDaysBefore: 2,
-  windowDaysAfter: 3,
+  windowDaysAfter: 2,
   contraceptiveMethod: 'ninguno',
   medicationWarningDays: 10,
 };
@@ -54,6 +54,11 @@ export const CONTRACEPTIVE_METHODS: { value: ContraceptiveMethod; label: string;
     note: 'Anota detalles en las notas de cada ciclo.',
   },
 ];
+
+/** Hormonal methods replace the natural cycle, so ovulation and phases cannot be inferred. */
+export function hasEstimatedPhases(method?: ContraceptiveMethod): boolean {
+  return !method || method === 'ninguno' || method === 'diu_cobre' || method === 'otro';
+}
 
 export const DAILY_FLOW_LEVELS: { value: DailyFlowLevel; label: string }[] = [
   { value: 'ninguno', label: 'Sin sangrado' },
@@ -120,35 +125,42 @@ export const PHASE_META: Record<
     label: 'Ventana menstrual',
     shortLabel: 'Menstrual',
     description: 'Caída rápida de estrógenos alrededor del Día 1.',
-    color: '#B84A62',
+    color: 'var(--phase-menstrual)',
     softBg: '#F9ECEF',
   },
   ovulatoria: {
     label: 'Ventana ovulatoria',
     shortLabel: 'Ovulatoria',
     description: 'Pico y descenso abrupto de estrógenos hacia mitad de ciclo.',
-    color: '#2E7466',
+    color: 'var(--phase-ovulatoria)',
     softBg: '#EAF3F1',
   },
   folicular: {
     label: 'Fase folicular',
     shortLabel: 'Folicular',
     description: 'Estrógenos en ascenso progresivo tras la menstruación.',
-    color: '#5A738E',
+    color: 'var(--phase-folicular)',
     softBg: '#EEF2F6',
   },
   lutea: {
     label: 'Fase lútea',
     shortLabel: 'Lútea',
     description: 'Progesterona elevada antes del descenso premenstrual.',
-    color: '#7A6888',
+    color: 'var(--phase-lutea)',
     softBg: '#F3F0F6',
+  },
+  resto: {
+    label: 'Resto del ciclo',
+    shortLabel: 'Resto',
+    description: 'Con anticoncepción u otra terapia hormonal no se estiman ovulación ni fases.',
+    color: 'var(--phase-folicular)',
+    softBg: '#EEF2F6',
   },
   sin_ciclo: {
     label: 'Sin ciclo cercano',
     shortLabel: 'Sin ciclo',
-    description: 'No hay un periodo registrado lo bastante cerca para clasificar.',
-    color: '#788492',
+    description: 'Falta registrar un periodo cercano para poder clasificar.',
+    color: 'var(--phase-sin-ciclo)',
     softBg: '#F0F2F5',
   },
 };

@@ -11,10 +11,12 @@ import type {
   UserSettings,
 } from '../types';
 import { getTodayIso, isValidIsoDate } from './dates';
-import { getCycleContextForDate } from './hormonalAnalysis';
+import { getCrisisContext } from './hormonalAnalysis';
 import { createDemoPayload } from './seedData';
 
 export const STORAGE_KEY = 'ciclo_y_calma_data_v1';
+/** Untouched copy of stored data that could not be read completely. */
+export const RECOVERY_KEY = 'ciclo_y_calma_recuperacion';
 export const THEME_KEY = 'ciclo_y_calma_theme';
 
 const VALID_LOCATIONS: Set<string> = new Set([
@@ -281,14 +283,45 @@ export function validateImportPayload(
       cycles,
       dailyLogs,
       settings,
-      isDemoData: false,
+      isDemoData: obj.isDemoData === true,
     },
   };
 }
 
+export function createEmptyPayload(settings: UserSettings = DEFAULT_SETTINGS): AppDataPayload {
+  return {
+    version: 2,
+    exportedAt: new Date().toISOString(),
+    changesSinceExport: 0,
+    migraines: [],
+    cycles: [],
+    dailyLogs: [],
+    settings: { ...settings },
+    isDemoData: false,
+  };
+}
+
+/** Real records never share a history with the sample ones. */
+export function withoutDemoData(data: AppDataPayload): AppDataPayload {
+  return data.isDemoData ? createEmptyPayload(data.settings) : data;
+}
+
+/** Keeps every readable record of a payload that fails strict validation. */
+export function salvagePayload(raw: unknown): AppDataPayload {
+  const obj = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const keep = (list: unknown, wrap: (item: unknown) => unknown) =>
+    (Array.isArray(list) ? list : []).filter((item) => validateImportPayload(wrap(item)).ok);
+  const result = validateImportPayload({
+    ...obj,
+    migraines: keep(obj.migraines, (m) => ({ migraines: [m], cycles: [] })),
+    cycles: keep(obj.cycles, (c) => ({ migraines: [], cycles: [c] })),
+  });
+  return result.ok ? result.data : createEmptyPayload();
+}
+
 /** Merges imported records into existing data without creating duplicates. */
 export function mergeAppData(
-  current: AppDataPayload,
+  existing: AppDataPayload,
   incoming: AppDataPayload
 ): {
   merged: AppDataPayload;
@@ -296,6 +329,7 @@ export function mergeAppData(
   addedCycles: number;
   addedDailyLogs: number;
 } {
+  const current = withoutDemoData(existing);
   const existingMigIds = new Set(current.migraines.map((m) => m.id));
   const existingMigKeys = new Set(
     current.migraines.map((m) => `${m.date}|${m.startTime ?? ''}|${m.intensity}`)
@@ -367,27 +401,38 @@ export function loadFromLocalStorage(): AppDataPayload {
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(seeded));
       return seeded;
     }
-    const parsed: unknown = JSON.parse(raw);
-    const validated = validateImportPayload(parsed);
-    if (validated.ok) {
-      const flag =
-        parsed && typeof parsed === 'object' && 'isDemoData' in parsed
-          ? Boolean((parsed as Record<string, unknown>).isDemoData)
-          : false;
-      return { ...validated.data, isDemoData: flag };
+    let parsed: unknown = null;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      // Damaged text: handled below as unreadable data
     }
+    const validated = validateImportPayload(parsed);
+    if (validated.ok) return validated.data;
+
+    // The app saves over this key right away: keep the original before salvaging it.
+    window.localStorage.setItem(RECOVERY_KEY, raw);
+    return salvagePayload(parsed);
   } catch {
-    // Fallback cleanly to empty state
+    // Storage blocked by the browser: work in memory (App warns when saving fails)
   }
-  return {
-    version: 2,
-    exportedAt: new Date().toISOString(),
-    migraines: [],
-    cycles: [],
-    dailyLogs: [],
-    settings: { ...DEFAULT_SETTINGS },
-    isDemoData: false,
-  };
+  return createEmptyPayload();
+}
+
+export function loadRecoveryCopy(): string | null {
+  try {
+    return window.localStorage.getItem(RECOVERY_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function discardRecoveryCopy(): void {
+  try {
+    window.localStorage.removeItem(RECOVERY_KEY);
+  } catch {
+    // ignore
+  }
 }
 
 export function saveToLocalStorage(data: AppDataPayload): boolean {
@@ -426,6 +471,7 @@ export function buildExportJsonString(data: AppDataPayload): string {
     cycles: [...data.cycles].sort((a, b) => b.startDate.localeCompare(a.startDate)),
     dailyLogs: [...(data.dailyLogs ?? [])].sort((a, b) => b.date.localeCompare(a.date)),
     settings: data.settings,
+    ...(data.isDemoData ? { isDemoData: true } : {}),
   };
   return JSON.stringify(payload, null, 2);
 }
@@ -439,7 +485,7 @@ function escapeCsvCell(value: string | number | boolean | undefined): string {
   return str;
 }
 
-/** Generates a UTF-8 Excel-friendly CSV string of migraines with calculated hormonal phase. */
+/** Generates a CSV for Spanish-locale spreadsheets (UTF-8 BOM, ';' and decimal comma) of migraines with calculated hormonal phase. */
 export function buildMigrainesCsvString(data: AppDataPayload): string {
   const header = [
     'Fecha',
@@ -460,14 +506,14 @@ export function buildMigrainesCsvString(data: AppDataPayload): string {
   const rows = [...data.migraines]
     .sort((a, b) => b.date.localeCompare(a.date))
     .map((m) => {
-      const ctx = getCycleContextForDate(m.date, data.cycles, data.settings);
+      const ctx = getCrisisContext(m.date, data.cycles, data.settings);
       return [
         m.date,
         m.startTime ?? '',
         ctx.phaseLabel,
         ctx.offsetFromPeriodStart !== null ? ctx.offsetFromPeriodStart : '',
         m.intensity,
-        m.durationHours,
+        String(m.durationHours).replace('.', ','),
         m.aura ? 'Sí' : 'No',
         getLocationLabel(m.location),
         m.symptoms.join(' | '),
@@ -477,10 +523,10 @@ export function buildMigrainesCsvString(data: AppDataPayload): string {
         m.notes ?? '',
       ]
         .map(escapeCsvCell)
-        .join(',');
+        .join(';');
     });
 
-  return '\uFEFF' + [header.join(','), ...rows].join('\n');
+  return '\uFEFF' + [header.join(';'), ...rows].join('\n');
 }
 
 export function triggerDownload(content: string, filename: string, mimeType: string): void {

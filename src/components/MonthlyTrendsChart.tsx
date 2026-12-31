@@ -186,7 +186,7 @@ export function MonthlyTrendsChart({
               className="w-2.5 h-2.5 rounded-[2px] bg-[#355275] dark:bg-[#6489B3]"
               aria-hidden="true"
             />
-            Otros días
+            Otros días o sin ciclo registrado
           </span>
         </div>
         {trends.some((t) => t.isOveruseWarning) && (
