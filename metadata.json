@@ -1,0 +1,6 @@
+{
+  "name": "Ciclo & Calma",
+  "description": "Registro personal de crisis de migraña y menstruación para visualizar su relación hormonal, con almacenamiento local y respaldo en JSON.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
