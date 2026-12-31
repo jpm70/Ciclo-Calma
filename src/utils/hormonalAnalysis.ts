@@ -1,4 +1,4 @@
-import { PHASE_META } from '../constants';
+import { PHASE_META, hasEstimatedPhases } from '../constants';
 import type {
   AlignedDayBin,
   AppDataPayload,
@@ -20,7 +20,6 @@ import type {
 import {
   addDays,
   diffDays,
-  formatDayMonthEs,
   formatMonthKeyLabelEs,
   getMonthKey,
   getTodayIso,
@@ -96,19 +95,6 @@ export function getReferenceHormones(offsetFromDay1: number, cycleLength = 28): 
   return { estrogen, progesterone };
 }
 
-/** Checks if a given ISO date falls inside a logged bleeding period. */
-export function isLoggedBleedingDate(
-  isoDate: string,
-  cycles: PeriodCycle[],
-  defaultPeriodLength: number
-): boolean {
-  return cycles.some((c) => {
-    const start = c.startDate;
-    const end = c.endDate ?? addDays(c.startDate, Math.max(0, defaultPeriodLength - 1));
-    return isoDate >= start && isoDate <= end;
-  });
-}
-
 /** Classifies any date relative to logged menstrual cycles. */
 export function getCycleContextForDate(
   isoDate: string,
@@ -132,6 +118,7 @@ export function getCycleContextForDate(
       cycleDay: null,
       isBleedingDay: false,
       isProjectedPeriod: false,
+      isEstimated: false,
       isOvulationWindow: false,
       isWithdrawalCycle: false,
       referenceCycleLength: avgLength,
@@ -173,7 +160,15 @@ export function getCycleContextForDate(
   const tooLateAfterLast =
     prevCycle && !nextCycle && distFromPrev !== null && distFromPrev > Math.max(45, avgLength * 2.2);
 
-  if (tooEarly || tooLateAfterLast) {
+  // More than 60 days between two logged periods: one was probably not logged in between.
+  const inUnloggedGap =
+    distFromPrev !== null &&
+    distToNext !== null &&
+    distFromPrev - distToNext > 60 &&
+    distFromPrev >= avgLength - settings.windowDaysBefore &&
+    distToNext < -14;
+
+  if (tooEarly || tooLateAfterLast || inUnloggedGap) {
     return {
       phase: 'sin_ciclo',
       phaseLabel: PHASE_META.sin_ciclo.label,
@@ -182,6 +177,7 @@ export function getCycleContextForDate(
       cycleDay: null,
       isBleedingDay: isBleeding,
       isProjectedPeriod: false,
+      isEstimated: false,
       isOvulationWindow: false,
       isWithdrawalCycle: Boolean(matchingPeriod?.isWithdrawalBleeding),
       referenceCycleLength: avgLength,
@@ -233,7 +229,9 @@ export function getCycleContextForDate(
   );
 
   const ovulationDay = Math.max(10, cycleSpan - 14);
+  const phasesKnown = hasEstimatedPhases(settings.contraceptiveMethod);
   const isOvulationWindow =
+    phasesKnown &&
     cycleDay !== null &&
     Math.abs(cycleDay - ovulationDay) <= 1 &&
     !isBleeding &&
@@ -241,8 +239,10 @@ export function getCycleContextForDate(
     !isInPostMenstrualActual;
 
   let phase: HormonalPhaseKey;
-  if (isBleeding || isInPreMenstrualActual || isInPostMenstrualActual || isInProjectedWindow) {
+  if (isInPreMenstrualActual || isInPostMenstrualActual || isInProjectedWindow) {
     phase = 'menstrual_ventana';
+  } else if (!phasesKnown) {
+    phase = 'resto';
   } else if (isOvulationWindow) {
     phase = 'ovulatoria';
   } else if (cycleDay !== null && cycleDay < ovulationDay - 1) {
@@ -263,9 +263,31 @@ export function getCycleContextForDate(
     cycleDay,
     isBleedingDay: isBleeding,
     isProjectedPeriod,
+    isEstimated: projectedOffset !== null,
     isOvulationWindow,
     isWithdrawalCycle,
     referenceCycleLength: cycleSpan,
+  };
+}
+
+/**
+ * Phase of a logged crisis. Unlike the calendar, it never relies on a predicted period:
+ * until the next period is logged, those days stay unclassified instead of inflating the stats.
+ */
+export function getCrisisContext(
+  isoDate: string,
+  cycles: PeriodCycle[],
+  settings: UserSettings
+): DayCycleContext {
+  const ctx = getCycleContextForDate(isoDate, cycles, settings);
+  if (!ctx.isEstimated) return ctx;
+  return {
+    ...ctx,
+    phase: 'sin_ciclo',
+    phaseLabel: PHASE_META.sin_ciclo.label,
+    shortLabel: PHASE_META.sin_ciclo.shortLabel,
+    offsetFromPeriodStart: null,
+    cycleDay: null,
   };
 }
 
@@ -326,74 +348,87 @@ export function computeCycleRegularity(cycles: PeriodCycle[]): CycleRegularitySu
   };
 }
 
+/** ICHD-3 perimenstrual window: Day 1 ± 2 (numbered −2 to +3 there, because it has no day 0). */
+const ICHD_WINDOW = 2;
+
 /**
  * Orientative ICHD-3 classification (purely educational for discussion with a clinician):
  * - Pure menstrual migraine: attacks in menstrual window in >=2 of 3 cycles AND never outside
  * - Menstrually related migraine: attacks in menstrual window in >=2 of 3 cycles AND also outside
  * - Non-menstrual migraine: fewer than 2/3 recent cycles with menstrual-window attacks
+ * Always uses the ICHD-3 window, whatever window the user picked for the charts.
  */
 export function computeIchdClassification(
   migraines: MigraineRecord[],
   cycles: PeriodCycle[],
-  settings: UserSettings
+  settings: UserSettings,
+  todayIso: string = getTodayIso()
 ): IchdClassification {
   const sorted = sortCyclesAsc(cycles);
-  if (sorted.length < 3 || migraines.length === 0) {
+  const inWindow = (date: string, cycle: PeriodCycle) =>
+    Math.abs(diffDays(date, cycle.startDate)) <= ICHD_WINDOW;
+  const hasHit = (cycle: PeriodCycle) => migraines.some((m) => inWindow(m.date, cycle));
+
+  // A cycle whose window is still open cannot count as "no attack" yet.
+  const evaluable = sorted.filter(
+    (c) => addDays(c.startDate, ICHD_WINDOW) < todayIso || hasHit(c)
+  );
+
+  if (evaluable.length < 3 || migraines.length === 0) {
     return {
       code: 'insuficiente',
       title: 'Datos insuficientes (ICHD-3)',
-      detail: `Se recomiendan al menos 3 ciclos completos para evaluar los criterios orientativos (tienes ${sorted.length} ${sorted.length === 1 ? 'ciclo' : 'ciclos'}).`,
-      cyclesEvaluated: sorted.length,
+      detail:
+        evaluable.length < 3
+          ? `Hacen falta al menos 3 ciclos registrados para aplicar los criterios orientativos (tienes ${evaluable.length}).`
+          : 'Aún no hay crisis registradas para compararlas con tus ciclos.',
+      cyclesEvaluated: evaluable.length,
       cyclesWithMenstrualMigraine: 0,
     };
   }
 
-  const recentCycles = sorted.slice(-3);
-  let cyclesWithMenstrual = 0;
+  const recentCycles = evaluable.slice(-3);
+  const cyclesWithMenstrual = recentCycles.filter(hasHit).length;
 
-  for (const cycle of recentCycles) {
-    const winStart = addDays(cycle.startDate, -settings.windowDaysBefore);
-    const winEnd = addDays(cycle.startDate, settings.windowDaysAfter);
-    const hasHit = migraines.some((m) => m.date >= winStart && m.date <= winEnd);
-    if (hasHit) cyclesWithMenstrual += 1;
-  }
+  // Attacks outside every window, up to the window of the next (real or expected) period.
+  const last = recentCycles[recentCycles.length - 1];
+  const nextStart =
+    sorted.find((c) => c.startDate > last.startDate)?.startDate ??
+    addDays(last.startDate, Math.round(getAverageCycleLength(sorted, settings)));
+  const evalStart = addDays(recentCycles[0].startDate, -ICHD_WINDOW);
+  const evalEnd = addDays(nextStart, -ICHD_WINDOW - 1);
+  const hasNonMenstrual = migraines.some(
+    (m) => m.date >= evalStart && m.date <= evalEnd && !sorted.some((c) => inWindow(m.date, c))
+  );
 
-  // Check if any migraine occurred outside the menstrual window within the evaluated timeframe
-  const evalStart = addDays(recentCycles[0].startDate, -settings.windowDaysBefore);
-  const evalEnd = addDays(recentCycles[recentCycles.length - 1].startDate, settings.defaultCycleLength);
-  const recentMigraines = migraines.filter((m) => m.date >= evalStart && m.date <= evalEnd);
-
-  const hasNonMenstrual = recentMigraines.some((m) => {
-    const ctx = getCycleContextForDate(m.date, sorted, settings);
-    return ctx.phase !== 'menstrual_ventana';
-  });
+  const base = {
+    cyclesEvaluated: recentCycles.length,
+    cyclesWithMenstrualMigraine: cyclesWithMenstrual,
+  };
 
   if (cyclesWithMenstrual >= 2 && !hasNonMenstrual) {
     return {
+      ...base,
       code: 'menstrual_pura',
       title: 'Migraña menstrual pura (orientativo)',
-      detail: `En ${cyclesWithMenstrual} de los últimos ${recentCycles.length} ciclos hubo crisis solo en la ventana menstrual y ninguna fuera de ella.`,
-      cyclesEvaluated: recentCycles.length,
-      cyclesWithMenstrualMigraine: cyclesWithMenstrual,
+      detail: `En ${cyclesWithMenstrual} de los últimos 3 ciclos hubo crisis en la ventana menstrual (Día 1 ± 2 días) y ninguna fuera de ella.`,
     };
   }
 
-  if (cyclesWithMenstrual >= 2 && hasNonMenstrual) {
+  if (cyclesWithMenstrual >= 2) {
     return {
+      ...base,
       code: 'relacionada_menstruacion',
       title: 'Migraña relacionada con la menstruación (orientativo)',
-      detail: `En ${cyclesWithMenstrual} de los últimos ${recentCycles.length} ciclos hubo crisis en ventana menstrual, junto con episodios en otros días del ciclo.`,
-      cyclesEvaluated: recentCycles.length,
-      cyclesWithMenstrualMigraine: cyclesWithMenstrual,
+      detail: `En ${cyclesWithMenstrual} de los últimos 3 ciclos hubo crisis en la ventana menstrual (Día 1 ± 2 días), junto con episodios en otros días del ciclo.`,
     };
   }
 
   return {
+    ...base,
     code: 'no_menstrual',
     title: 'Sin patrón menstrual dominante (orientativo)',
-    detail: `Solo ${cyclesWithMenstrual} de los últimos ${recentCycles.length} ciclos registraron crisis en la ventana menstrual (-${settings.windowDaysBefore} a +${settings.windowDaysAfter} d).`,
-    cyclesEvaluated: recentCycles.length,
-    cyclesWithMenstrualMigraine: cyclesWithMenstrual,
+    detail: `${cyclesWithMenstrual === 0 ? 'Ninguno' : 'Solo 1'} de los últimos 3 ciclos registró crisis en la ventana menstrual (Día 1 ± 2 días).`,
   };
 }
 
@@ -437,11 +472,11 @@ export function computeMedicationEfficacy(
     else if (m.reliefLevel === 'parcial') entry.parcial += 1;
     else entry.sinAlivio += 1;
 
-    const ctx = getCycleContextForDate(m.date, cycles, settings);
+    const ctx = getCrisisContext(m.date, cycles, settings);
     if (ctx.phase === 'menstrual_ventana') {
       entry.hUses += 1;
       if (m.reliefLevel === 'completo') entry.hComplete += 1;
-    } else {
+    } else if (ctx.phase !== 'sin_ciclo') {
       entry.oUses += 1;
       if (m.reliefLevel === 'completo') entry.oComplete += 1;
     }
@@ -515,7 +550,7 @@ export function computeMonthlyTrends(
       bucket.medDays.add(m.date);
     }
 
-    const ctx = getCycleContextForDate(m.date, cycles, settings);
+    const ctx = getCrisisContext(m.date, cycles, settings);
     if (ctx.phase === 'menstrual_ventana') bucket.hormonalCrises += 1;
     else bucket.otherCrises += 1;
   }
@@ -547,9 +582,9 @@ export function getBackupReminderStatus(
   const changes = data.changesSinceExport ?? 0;
   let daysSinceExport: number | null = null;
   if (data.lastExportedAt) {
-    const exportIso = data.lastExportedAt.slice(0, 10);
-    if (/^\d{4}-\d{2}-\d{2}$/.test(exportIso)) {
-      daysSinceExport = Math.max(0, diffDays(todayIso, exportIso));
+    const exported = new Date(data.lastExportedAt);
+    if (!Number.isNaN(exported.getTime())) {
+      daysSinceExport = Math.max(0, diffDays(todayIso, getTodayIso(exported)));
     }
   }
 
@@ -591,7 +626,7 @@ export function computeCorrelationSummary(
   const sortedCycles = sortCyclesAsc(cycles);
   const cycleIntervals = computeCycleIntervals(sortedCycles);
   const regularity = computeCycleRegularity(sortedCycles);
-  const ichd = computeIchdClassification(migraines, sortedCycles, settings);
+  const ichd = computeIchdClassification(migraines, sortedCycles, settings, todayIso);
   const medicationEfficacy = computeMedicationEfficacy(migraines, sortedCycles, settings);
   const monthlyTrends = computeMonthlyTrends(migraines, sortedCycles, settings, todayIso, 6);
   const currentMonthMedication =
@@ -600,9 +635,7 @@ export function computeCorrelationSummary(
   const avgCycleLength =
     cycleIntervals.length > 0
       ? round1(cycleIntervals.reduce((s, v) => s + v, 0) / cycleIntervals.length)
-      : sortedCycles.length === 1
-        ? settings.defaultCycleLength
-        : null;
+      : null;
   const minCycleLength = cycleIntervals.length > 0 ? Math.min(...cycleIntervals) : null;
   const maxCycleLength = cycleIntervals.length > 0 ? Math.max(...cycleIntervals) : null;
 
@@ -634,6 +667,7 @@ export function computeCorrelationSummary(
     ovulatoria: { count: 0, intensitySum: 0, durationSum: 0, auraCount: 0 },
     folicular: { count: 0, intensitySum: 0, durationSum: 0, auraCount: 0 },
     lutea: { count: 0, intensitySum: 0, durationSum: 0, auraCount: 0 },
+    resto: { count: 0, intensitySum: 0, durationSum: 0, auraCount: 0 },
     sin_ciclo: { count: 0, intensitySum: 0, durationSum: 0, auraCount: 0 },
   };
 
@@ -648,7 +682,7 @@ export function computeCorrelationSummary(
     totalDuration += m.durationHours;
     if (m.aura) totalAura += 1;
 
-    const ctx = getCycleContextForDate(m.date, sortedCycles, settings);
+    const ctx = getCrisisContext(m.date, sortedCycles, settings);
     const bucket = phaseBuckets[ctx.phase];
     bucket.count += 1;
     bucket.intensitySum += m.intensity;
@@ -703,24 +737,24 @@ export function computeCorrelationSummary(
   const nonHormonalIntensitySum =
     phaseBuckets.ovulatoria.intensitySum +
     phaseBuckets.folicular.intensitySum +
-    phaseBuckets.lutea.intensitySum;
+    phaseBuckets.lutea.intensitySum +
+    phaseBuckets.resto.intensitySum;
   const nonHormonalDurationSum =
     phaseBuckets.ovulatoria.durationSum +
     phaseBuckets.folicular.durationSum +
-    phaseBuckets.lutea.durationSum;
+    phaseBuckets.lutea.durationSum +
+    phaseBuckets.resto.durationSum;
   const nonHormonalAuraCount =
     phaseBuckets.ovulatoria.auraCount +
     phaseBuckets.folicular.auraCount +
-    phaseBuckets.lutea.auraCount;
+    phaseBuckets.lutea.auraCount +
+    phaseBuckets.resto.auraCount;
 
   const denominator = totalClassified > 0 ? totalClassified : totalMigraines;
 
-  const phaseOrder: HormonalPhaseKey[] = [
-    'menstrual_ventana',
-    'ovulatoria',
-    'folicular',
-    'lutea',
-  ];
+  const phaseOrder: HormonalPhaseKey[] = hasEstimatedPhases(settings.contraceptiveMethod)
+    ? ['menstrual_ventana', 'ovulatoria', 'folicular', 'lutea']
+    : ['menstrual_ventana', 'resto'];
 
   const phaseSummaries: PhaseSummary[] = phaseOrder.map((phase) => {
     const b = phaseBuckets[phase];
@@ -768,16 +802,14 @@ export function computeCorrelationSummary(
   if (sortedCycles.length > 0) {
     const lastStart = sortedCycles[sortedCycles.length - 1].startDate;
     const step = Math.round(avgCycleLength ?? settings.defaultCycleLength);
-    let candidate = addDays(lastStart, step);
-    let safety = 0;
-    while (diffDays(candidate, todayIso) < -settings.windowDaysAfter && safety < 24) {
-      candidate = addDays(candidate, step);
-      safety += 1;
+    const candidate = addDays(lastStart, step);
+    // Two weeks overdue: a period is probably missing from the log, so stop predicting.
+    if (diffDays(candidate, todayIso) >= -14) {
+      nextPredictedPeriodStart = candidate;
+      nextRiskWindowStart = addDays(candidate, -settings.windowDaysBefore);
+      nextRiskWindowEnd = addDays(candidate, settings.windowDaysAfter);
+      daysUntilNextPeriod = diffDays(candidate, todayIso);
     }
-    nextPredictedPeriodStart = candidate;
-    nextRiskWindowStart = addDays(candidate, -settings.windowDaysBefore);
-    nextRiskWindowEnd = addDays(candidate, settings.windowDaysAfter);
-    daysUntilNextPeriod = diffDays(candidate, todayIso);
   }
 
   const hormonalPercentage =
@@ -796,42 +828,6 @@ export function computeCorrelationSummary(
     nonHormonalCount > 0 ? round1(nonHormonalDurationSum / nonHormonalCount) : 0;
   const nonHormonalAuraPercentage =
     nonHormonalCount > 0 ? Math.round((nonHormonalAuraCount / nonHormonalCount) * 100) : 0;
-
-  const hasEnoughData = totalClassified >= 2 && sortedCycles.length >= 1;
-  let insightTitle = 'Aún faltan registros para detectar un patrón';
-  let insightDetail =
-    'Registra al menos un inicio de menstruación y dos crisis de migraña para comparar las fechas con las fases de tu ciclo.';
-
-  if (hasEnoughData) {
-    const windowDesc = `entre ${settings.windowDaysBefore} días antes y ${settings.windowDaysAfter} días después del Día 1`;
-    if (hormonalPercentage >= 50) {
-      insightTitle = 'Alta concentración en la ventana menstrual';
-      const intensityDelta =
-        nonHormonalCount > 0
-          ? hormonalAvgIntensity > nonHormonalAvgIntensity
-            ? ` Además, suelen ser más intensas (${hormonalAvgIntensity}/10 frente a ${nonHormonalAvgIntensity}/10 en otros días).`
-            : ` Su intensidad media es de ${hormonalAvgIntensity}/10.`
-          : ` Su intensidad media es de ${hormonalAvgIntensity}/10.`;
-      insightDetail = `${hormonalBucket.count} de ${denominator} crisis clasificadas (${hormonalPercentage}%) ocurrieron ${windowDesc}, cuando caen bruscamente los estrógenos.${intensityDelta}`;
-    } else if (hormonalPercentage + ovulatoryPercentage >= 55 && ovulatoryBucket.count > 0) {
-      insightTitle = 'Patrón bimodal: menstrual y ovulatorio';
-      insightDetail = `${hormonalBucket.count} crisis (${hormonalPercentage}%) coincidieron con la ventana menstrual y ${ovulatoryBucket.count} (${ovulatoryPercentage}%) con la ventana ovulatoria. Ambas etapas coinciden con descensos rápidos de estrógenos.`;
-    } else if (hormonalPercentage >= 25) {
-      insightTitle = 'Asociación hormonal moderada';
-      insightDetail = `${hormonalBucket.count} de ${denominator} crisis (${hormonalPercentage}%) aparecieron ${windowDesc}. Conviene observar también otros desencadenantes registrados en paralelo.`;
-    } else {
-      insightTitle = 'Sin predominio claro en la ventana menstrual';
-      insightDetail = `Solo ${hormonalBucket.count} de ${denominator} crisis (${hormonalPercentage}%) ocurrieron ${windowDesc}. Revisa la tabla de desencadenantes para evaluar sueño, estrés o ayuno.`;
-    }
-  } else if (sortedCycles.length === 0 && totalMigraines > 0) {
-    insightTitle = 'Falta registrar fechas de menstruación';
-    insightDetail = `Tienes ${totalMigraines} crisis registradas, pero ningún periodo menstrual todavía. Agrega el Día 1 de tus últimos ciclos para cruzar ambas líneas de tiempo.`;
-  } else if (sortedCycles.length > 0 && totalMigraines === 0) {
-    insightTitle = 'Ciclos registrados, sin crisis todavía';
-    insightDetail = nextPredictedPeriodStart
-      ? `Tu próximo inicio estimado es alrededor del ${formatDayMonthEs(nextPredictedPeriodStart)}. Cuando aparezca una crisis, regístrala para evaluar su fase.`
-      : 'Cuando registres crisis de migraña verás aquí su coincidencia con cada fase.';
-  }
 
   return {
     totalMigraines,
@@ -866,8 +862,5 @@ export function computeCorrelationSummary(
     nextRiskWindowStart,
     nextRiskWindowEnd,
     daysUntilNextPeriod,
-    insightTitle,
-    insightDetail,
-    hasEnoughData,
   };
 }

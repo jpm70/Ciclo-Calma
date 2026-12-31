@@ -10,10 +10,21 @@ import {
   computeMedicationEfficacy,
   computeMonthlyTrends,
   getBackupReminderStatus,
+  getCrisisContext,
   getCycleContextForDate,
 } from './hormonalAnalysis';
 import { createDemoPayload } from './seedData';
-import { buildMigrainesCsvString, mergeAppData, validateImportPayload } from './storage';
+import {
+  RECOVERY_KEY,
+  STORAGE_KEY,
+  buildExportJsonString,
+  buildMigrainesCsvString,
+  createEmptyPayload,
+  loadFromLocalStorage,
+  mergeAppData,
+  validateImportPayload,
+} from './storage';
+import type { MigraineRecord } from '../types';
 
 test('date helpers perform timezone-safe math and validation', () => {
   assert.equal(isValidIsoDate('2026-02-28'), true);
@@ -151,7 +162,7 @@ test('correlation summary and CSV export handle full dataset cleanly', () => {
   assert.equal(summary.hormonalPercentage, 64);
 
   const csv = buildMigrainesCsvString(demo);
-  assert.ok(csv.startsWith('\uFEFFFecha,Hora,Fase hormonal'));
+  assert.ok(csv.startsWith('\uFEFFFecha;Hora;Fase hormonal'));
   assert.equal(csv.trim().split('\n').length, 12);
 });
 
@@ -166,7 +177,7 @@ test('JSON import validation and merge handle dailyLogs and reject invalid paylo
     assert.equal(valid.data.dailyLogs?.length, 3);
   }
 
-  const merged = mergeAppData(demo, {
+  const merged = mergeAppData({ ...demo, isDemoData: false }, {
     ...demo,
     dailyLogs: [
       ...(demo.dailyLogs ?? []),
@@ -183,4 +194,109 @@ test('JSON import validation and merge handle dailyLogs and reject invalid paylo
   });
   assert.equal(merged.addedDailyLogs, 1);
   assert.equal(merged.merged.dailyLogs?.length, 4);
+});
+
+const crisis = (date: string, extra: Partial<MigraineRecord> = {}): MigraineRecord => ({
+  id: `m-${date}`,
+  date,
+  durationHours: 4,
+  intensity: 6,
+  aura: false,
+  location: 'frontal',
+  symptoms: [],
+  triggers: [],
+  reliefLevel: 'no_tomo',
+  ...extra,
+});
+
+const threeCycles = [
+  { id: 'c1', startDate: '2026-09-01', endDate: '2026-09-07' },
+  { id: 'c2', startDate: '2026-09-29', endDate: '2026-10-05' },
+  { id: 'c3', startDate: '2026-10-27', endDate: '2026-11-02' },
+];
+
+test('menstrual window is Day 1 ± 2, even if bleeding lasts longer', () => {
+  const phase = (d: string) => getCycleContextForDate(d, threeCycles, DEFAULT_SETTINGS).phase;
+  assert.notEqual(phase('2026-09-26'), 'menstrual_ventana'); // -3
+  assert.equal(phase('2026-09-27'), 'menstrual_ventana'); // -2
+  assert.equal(phase('2026-10-01'), 'menstrual_ventana'); // +2
+  assert.equal(phase('2026-10-02'), 'folicular'); // +3, still bleeding
+  assert.equal(getCycleContextForDate('2026-10-02', threeCycles, DEFAULT_SETTINGS).isBleedingDay, true);
+});
+
+test('ICHD-3 uses its own window and ignores a cycle still in progress', () => {
+  const wide = { ...DEFAULT_SETTINGS, windowDaysAfter: 7 };
+  const late = ['2026-09-05', '2026-10-03', '2026-10-31'].map((d) => crisis(d)); // +4 each
+  assert.equal(computeIchdClassification(late, threeCycles, wide, '2026-12-01').code, 'no_menstrual');
+
+  const hits = ['2026-09-01', '2026-09-30'].map((d) => crisis(d));
+  const cycles = [{ id: 'c0', startDate: '2026-08-04' }, ...threeCycles];
+  // c3 starts today without attacks yet: judged on c0..c2
+  const res = computeIchdClassification(hits, cycles, DEFAULT_SETTINGS, '2026-10-27');
+  assert.equal(res.code, 'menstrual_pura');
+});
+
+test('a predicted period never classifies a crisis nor hides an overdue one', () => {
+  const settings = DEFAULT_SETTINGS;
+  assert.equal(getCycleContextForDate('2026-11-24', threeCycles, settings).phase, 'menstrual_ventana');
+  assert.equal(getCrisisContext('2026-11-24', threeCycles, settings).phase, 'sin_ciclo');
+
+  const late = computeCorrelationSummary([], threeCycles, settings, '2026-11-29');
+  assert.equal(late.nextPredictedPeriodStart, '2026-11-24');
+  assert.equal(late.daysUntilNextPeriod, -5);
+  const missing = computeCorrelationSummary([], threeCycles, settings, '2026-12-20');
+  assert.equal(missing.nextPredictedPeriodStart, null);
+});
+
+test('a long gap between logged periods is not treated as one cycle', () => {
+  const cycles = [threeCycles[0], { id: 'x', startDate: '2026-12-15' }];
+  assert.equal(getCycleContextForDate('2026-10-20', cycles, DEFAULT_SETTINGS).phase, 'sin_ciclo');
+  assert.equal(getCycleContextForDate('2026-12-14', cycles, DEFAULT_SETTINGS).phase, 'menstrual_ventana');
+});
+
+test('hormonal methods do not get ovulation nor natural phases', () => {
+  const pill = { ...DEFAULT_SETTINGS, contraceptiveMethod: 'pildora_combinada' as const };
+  const ctx = getCycleContextForDate('2026-09-14', threeCycles, pill);
+  assert.equal(ctx.isOvulationWindow, false);
+  assert.equal(ctx.phase, 'resto');
+  const s = computeCorrelationSummary([crisis('2026-09-14'), crisis('2026-09-29')], threeCycles, pill, '2026-11-01');
+  assert.equal(s.hormonalPercentage, 50);
+  assert.equal(s.nonHormonalCount, 1);
+});
+
+test('sample records never mix with own ones and stay marked when exported', () => {
+  const demo = createDemoPayload('2026-12-30');
+  const own = { ...createEmptyPayload(), migraines: [crisis('2026-12-01')] };
+  const { merged } = mergeAppData(demo, own);
+  assert.equal(merged.migraines.length, 1);
+  assert.equal(merged.cycles.length, 0);
+  assert.equal(merged.isDemoData, false);
+
+  const back = validateImportPayload(JSON.parse(buildExportJsonString(demo)));
+  assert.ok(back.ok && back.data.isDemoData);
+});
+
+test('damaged stored data is salvaged and the original kept', () => {
+  const store = new Map<string, string>();
+  (globalThis as Record<string, unknown>).window = {
+    localStorage: {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => void store.set(k, v),
+    },
+  };
+  const raw = JSON.stringify({
+    ...createEmptyPayload(),
+    migraines: [crisis('2026-12-01'), { ...crisis('2026-12-02'), intensity: 99 }],
+    cycles: threeCycles,
+  });
+  store.set(STORAGE_KEY, raw);
+  const loaded = loadFromLocalStorage();
+  assert.equal(loaded.migraines.length, 1);
+  assert.equal(loaded.cycles.length, 3);
+  assert.equal(store.get(RECOVERY_KEY), raw);
+
+  store.set(STORAGE_KEY, '{"migraines": [');
+  assert.equal(loadFromLocalStorage().migraines.length, 0);
+  assert.equal(store.get(RECOVERY_KEY), '{"migraines": [');
+  delete (globalThis as Record<string, unknown>).window;
 });

@@ -12,6 +12,7 @@ export type HormonalPhaseKey =
   | 'folicular'
   | 'ovulatoria'
   | 'lutea'
+  | 'resto'
   | 'sin_ciclo';
 
 export type ContraceptiveMethod =
@@ -77,7 +78,7 @@ export interface UserSettings {
   defaultCycleLength: number; // e.g., 28
   defaultPeriodLength: number; // e.g., 5
   windowDaysBefore: number; // e.g., 2 (days -2, -1 before Day 1)
-  windowDaysAfter: number; // e.g., 3 (days 1..4 -> offset 0..+3)
+  windowDaysAfter: number; // e.g., 2 (ICHD-3: Day 1 ± 2 -> offset 0..+2)
   contraceptiveMethod?: ContraceptiveMethod;
   /** Optional monthly acute medication days warning threshold (clinical default 10) */
   medicationWarningDays?: number;
@@ -103,6 +104,8 @@ export interface DayCycleContext {
   cycleDay: number | null;
   isBleedingDay: boolean;
   isProjectedPeriod: boolean;
+  /** Depends on a predicted period that has not been logged */
+  isEstimated: boolean;
   isOvulationWindow: boolean;
   isWithdrawalCycle: boolean;
   referenceCycleLength: number;
@@ -222,9 +225,6 @@ export interface CorrelationSummary {
   nextRiskWindowStart: string | null;
   nextRiskWindowEnd: string | null;
   daysUntilNextPeriod: number | null;
-  insightTitle: string;
-  insightDetail: string;
-  hasEnoughData: boolean;
 }
 
 export interface BackupReminderStatus {

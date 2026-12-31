@@ -2,20 +2,23 @@
 
 Aplicación web progresiva (**PWA**) en español para registrar **crisis de migraña**, **ciclos menstruales** y **notas diarias**, con el objetivo de visualizar su **relación hormonal**. Funciona **100 % en el navegador**: todos los datos se guardan en `localStorage` y pueden exportarse o importarse mediante archivos **JSON** o **CSV**, sin necesidad de cuentas, servidores ni bases de datos en la nube.
 
+**Abrir la app:** https://jpm70.github.io/Ciclo-Calma/
+
 ---
 
 ## Características principales
 
 ### Seguimiento y análisis hormonal
 - **Gráfica alineada al Día 1 de menstruación**: visualiza las crisis desde `-7` hasta `+21` días respecto al inicio del sangrado, superpuesta a curvas orientativas de **estrógenos** y **progesterona**.
-- **Clasificación orientativa ICHD-3**: distingue entre migraña *menstrual pura*, *relacionada con la menstruación*, *no menstrual* o *datos insuficientes*.
+- **Clasificación orientativa ICHD-3**: con la ventana oficial del [Día 1 ± 2 días](https://ichd-3.org/appendix/a1-migraine/a1-1-migraine-without-aura/a1-1-1-pure-menstrual-migraine-without-aura/) en los 3 últimos ciclos, distingue entre migraña *menstrual pura*, *relacionada con la menstruación*, *no menstrual* o *datos insuficientes*.
 - **Regularidad del ciclo**: calcula media, rango mínimo/máximo y marca intervalos que se desvían más de `±4` días respecto al promedio.
 - **Evolución mensual (6 meses)**: barras apiladas comparando crisis en ventana menstrual frente a otros días del ciclo.
-- **Contexto hormonal y anticonceptivo**: permite indicar el método habitual (píldora combinada, minipíldora, anillo/parche, DIU hormonal o de cobre, TRH, entre otros) y marcar **sangrados por deprivación**.
+- **Contexto hormonal y anticonceptivo**: permite indicar el método habitual (píldora combinada, minipíldora, anillo/parche, DIU hormonal o de cobre, TRH, entre otros) y marcar **sangrados por deprivación**. Con métodos hormonales no se estiman ovulación ni fases.
+- **Solo cuentan los periodos registrados**: las previsiones se muestran en el calendario, pero una crisis no se clasifica con un periodo que aún no se ha anotado.
 
 ### Control clínico y medicación
 - **Eficacia por medicamento**: desglose del porcentaje de alivio completo separado entre ventana menstrual y el resto del ciclo.
-- **Aviso de uso de medicación aguda**: alerta mensual configurable (por defecto `10` días/mes) para ayudar a vigilar el riesgo de cefalea por uso excesivo.
+- **Aviso de uso de medicación aguda**: alerta mensual configurable (por defecto `10` días/mes) para ayudar a vigilar el riesgo de cefalea por uso excesivo. Cuenta los días en que empezó una crisis medicada.
 - **Registro diario breve**: seguimiento de horas de sueño, estrés (`1–5`), hidratación, nivel de flujo, síntomas prodrómicos y notas.
 - **Informe para consulta médica**: vista limpia lista para imprimir o guardar como PDF (`3 meses`, `6 meses`, `12 meses` o `Todo`), con resumen ICHD-3, regularidad, eficacia farmacológica y tabla cronológica de crisis.
 
@@ -26,10 +29,12 @@ Aplicación web progresiva (**PWA**) en español para registrar **crisis de migr
 - **PWA instalable y soporte sin conexión**: manifiesto, iconos y caché local mediante `vite-plugin-pwa`.
 
 ### Privacidad y portabilidad
-- **Almacenamiento local puro**: sin Firebase, sin analítica externa y sin envío de datos de salud a terceros.
+- **Almacenamiento local puro**: sin Firebase, sin analítica externa, sin fuentes de terceros y sin envío de datos de salud. Si se borran los datos del navegador, se pierden: conviene exportar un respaldo.
+- **Datos de ejemplo separados**: se retiran solos al guardar el primer registro propio y nunca se mezclan con él.
+- **Recuperación**: si un registro guardado está dañado, se conservan los demás y una copia intacta del original.
 - **Respaldo JSON portátil (v2, compatible con v1)**: exportación, copia al portapapeles, validación estricta en importación y opciones de **combinar sin duplicados** o **reemplazar todo**.
 - **Recordatorio de copia de seguridad**: aviso discreto cuando hay cambios reales pendientes o ha pasado tiempo desde la última exportación.
-- **Exportación CSV (UTF-8 con BOM)**: lista para abrir en Excel o Google Sheets con la fase hormonal calculada para cada crisis.
+- **Exportación CSV (UTF-8 con BOM, `;` y coma decimal)**: se abre directamente en Excel en español o Google Sheets, con la fase hormonal calculada para cada crisis.
 
 ---
 
@@ -88,30 +93,30 @@ Aplicación web progresiva (**PWA**) en español para registrar **crisis de migr
 
 ### Requisitos
 - **Node.js** 20 o superior (recomendado Node 22 LTS)
-- **npm** 10 o superior
+- **Bun** 1.4 o superior
 
 ### Instalación y ejecución
 
 ```bash
 # 1. Instalar dependencias
-npm install
+bun install
 
 # 2. Arrancar servidor de desarrollo (puerto 3000)
-npm run dev
+bun run dev
 ```
 
-Abre `http://localhost:3000` en tu navegador. Al abrir la app por primera vez se cargan datos de ejemplo para explorar las gráficas; puedes vaciarlos o reemplazarlos desde **Datos JSON → Mantenimiento de datos locales**.
+Abre `http://localhost:3000` en tu navegador. Al abrir la app por primera vez se cargan datos de ejemplo para explorar las gráficas; pulsa **Empezar con mis datos** para vaciarlos.
 
 ### Comandos disponibles
 
 | Comando | Descripción |
 | --- | --- |
-| `npm run dev` | Inicia el servidor de desarrollo de Vite en el puerto `3000`. |
-| `npm run test` | Ejecuta la batería de pruebas unitarias (`src/utils/logic.test.ts`). |
-| `npm run lint` | Comprueba tipos con TypeScript (`tsc --noEmit`). |
-| `npm run build` | Genera el build de producción en `dist/` (incluyendo PWA). |
-| `npm run preview` | Sirve localmente la compilación de producción para verificarla. |
-| `npm run clean` | Elimina los artefactos compilados en `dist/`. |
+| `bun run dev` | Inicia el servidor de desarrollo de Vite en el puerto `3000`. |
+| `bun run test` | Ejecuta la batería de pruebas unitarias (`src/utils/logic.test.ts`). |
+| `bun run lint` | Comprueba tipos con TypeScript (`tsc --noEmit`). |
+| `bun run build` | Genera el build de producción en `dist/` (incluyendo PWA). |
+| `bun run preview` | Sirve localmente la compilación de producción para verificarla. |
+| `bun run clean` | Elimina los artefactos compilados en `dist/`. |
 
 ---
 
@@ -163,7 +168,7 @@ Los archivos exportados usan la versión `2` del esquema (el importador también
     "defaultCycleLength": 28,
     "defaultPeriodLength": 5,
     "windowDaysBefore": 2,
-    "windowDaysAfter": 3,
+    "windowDaysAfter": 2,
     "contraceptiveMethod": "ninguno",
     "medicationWarningDays": 10
   }
@@ -172,6 +177,7 @@ Los archivos exportados usan la versión `2` del esquema (el importador también
 
 > **Claves de `localStorage` utilizadas:**
 > - `ciclo_y_calma_data_v1` — registros, configuración y estado de respaldo.
+> - `ciclo_y_calma_recuperacion` — copia del original, solo si hubo registros ilegibles.
 > - `ciclo_y_calma_theme` — preferencia de tema (`light` o `dark`).
 
 ---
@@ -185,12 +191,9 @@ Una vez instalada, la interfaz queda disponible incluso sin conexión a internet
 
 ---
 
-## Despliegue estático
+## Publicación
 
-Como la aplicación no requiere servidor ni base de datos, puedes desplegar la carpeta `dist/` tras ejecutar `npm run build` en plataformas como:
-
-- **Vercel** o **Netlify**: build command `npm run build`, output directory `dist`.
-- **GitHub Pages**: si la publicas en un subdirectorio (`https://usuario.github.io/repositorio/`), añade `base: '/repositorio/'` en `vite.config.ts`.
+Cada cambio en `main` pasa las comprobaciones de tipos y las pruebas, y se publica en GitHub Pages con [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml). Las rutas son relativas, así que la carpeta `dist/` también funciona en cualquier otro alojamiento estático.
 
 ---
 

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
   Activity,
   Calendar,
@@ -10,7 +10,6 @@ import {
   Plus,
   Sun,
 } from 'lucide-react';
-import { DEFAULT_SETTINGS } from './constants';
 import type {
   AppDataPayload,
   AppView,
@@ -23,14 +22,22 @@ import {
   computeCorrelationSummary,
   getBackupReminderStatus,
 } from './utils/hormonalAnalysis';
+import { getTodayIso } from './utils/dates';
 import { createDemoPayload } from './utils/seedData';
 import {
+  RECOVERY_KEY,
+  STORAGE_KEY,
+  createEmptyPayload,
+  discardRecoveryCopy,
   loadFromLocalStorage,
+  loadRecoveryCopy,
   loadThemePreference,
   saveThemePreference,
   saveToLocalStorage,
   triggerCsvDownload,
+  triggerDownload,
   triggerJsonDownload,
+  withoutDemoData,
 } from './utils/storage';
 import { CalendarioView } from './components/CalendarioView';
 import { DatosView } from './components/DatosView';
@@ -53,11 +60,48 @@ const NAV_ITEMS: {
   { id: 'datos', label: 'Datos JSON', mobileLabel: 'Datos', icon: FileJson },
 ];
 
+function Notice({
+  tone,
+  printable = false,
+  children,
+}: {
+  tone: 'info' | 'error';
+  printable?: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <div
+      role={tone === 'error' ? 'alert' : 'status'}
+      className={`${printable ? '' : 'no-print '}mb-5 rounded-xl border px-5 py-3.5 text-[13px] leading-relaxed ${
+        tone === 'error'
+          ? 'bg-[#FDF0EF] dark:bg-[#2F1A19] border-[#F3C5C1] dark:border-[#6A2E29] text-[#912018] dark:text-[#F8B4AE]'
+          : 'bg-[#FDF5EC] dark:bg-[#2E2216] border-[#EBCBA6] dark:border-[#6B4A27] text-[#6B4217] dark:text-[#F2CFA3]'
+      }`}
+    >
+      {children}
+    </div>
+  );
+}
+
+function NoticeButton({ onClick, children }: { onClick: () => void; children: ReactNode }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="no-print ml-3 font-semibold underline underline-offset-2 whitespace-nowrap"
+    >
+      {children}
+    </button>
+  );
+}
+
 export default function App() {
   const [data, setData] = useState<AppDataPayload>(() => loadFromLocalStorage());
   const [theme, setTheme] = useState<'light' | 'dark'>(() => loadThemePreference());
   const [view, setView] = useState<AppView>('resumen');
   const [toast, setToast] = useState<string | null>(null);
+  const [saveFailed, setSaveFailed] = useState(false);
+  const [recoveryCopy, setRecoveryCopy] = useState<string | null>(() => loadRecoveryCopy());
 
   // Modal states
   const [migraineModalOpen, setMigraineModalOpen] = useState(false);
@@ -75,8 +119,25 @@ export default function App() {
   const isDark = theme === 'dark';
 
   useEffect(() => {
-    saveToLocalStorage(data);
+    setSaveFailed(!saveToLocalStorage(data));
   }, [data]);
+
+  // Ask the browser not to evict the history when it runs low on space.
+  useEffect(() => {
+    if (!data.isDemoData && data.migraines.length + data.cycles.length > 0) {
+      void navigator.storage?.persist?.().catch(() => false);
+    }
+  }, [data]);
+
+  // Another tab saved: load its version so this one never overwrites it with old data.
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === STORAGE_KEY && e.newValue) setData(loadFromLocalStorage());
+      if (e.key === RECOVERY_KEY) setRecoveryCopy(e.newValue);
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', isDark);
@@ -128,25 +189,34 @@ export default function App() {
   };
 
   const openDailyLog = (dateIso?: string, existing?: DailyLog) => {
-    setEditingDailyLog(existing ?? null);
+    // One log per day: if today already has one, open it instead of starting over.
+    const day = dateIso ?? getTodayIso();
+    const saved = data.isDemoData ? undefined : data.dailyLogs?.find((l) => l.date === day);
+    setEditingDailyLog(existing ?? saved ?? null);
     setPrefillDailyDate(dateIso);
     setDailyModalOpen(true);
   };
 
+  /** The first own record replaces the sample history instead of joining it. */
+  const baseFor = (prev: AppDataPayload, exists: boolean) =>
+    exists ? prev : withoutDemoData(prev);
+  const savedMessage = (text: string, editing: boolean) =>
+    data.isDemoData && !editing ? `${text} Se han retirado los datos de ejemplo.` : text;
+
   const handleSaveMigraine = (record: MigraineRecord) => {
-    setData((prev) => {
-      const exists = prev.migraines.some((m) => m.id === record.id);
+    setData((current) => {
+      const exists = current.migraines.some((m) => m.id === record.id);
+      const prev = baseFor(current, exists);
       const nextMigraines = exists
         ? prev.migraines.map((m) => (m.id === record.id ? record : m))
         : [record, ...prev.migraines];
       return {
         ...prev,
         migraines: nextMigraines.sort((a, b) => b.date.localeCompare(a.date)),
-        isDemoData: exists ? prev.isDemoData : false,
         changesSinceExport: (prev.changesSinceExport ?? 0) + 1,
       };
     });
-    showToast(editingMigraine ? 'Crisis actualizada.' : 'Crisis guardada en este navegador.');
+    showToast(editingMigraine ? 'Crisis actualizada.' : savedMessage('Crisis guardada.', false));
   };
 
   const handleDeleteMigraine = (id: string) => {
@@ -159,19 +229,19 @@ export default function App() {
   };
 
   const handleSaveCycle = (cycle: PeriodCycle) => {
-    setData((prev) => {
-      const exists = prev.cycles.some((c) => c.id === cycle.id);
+    setData((stored) => {
+      const exists = stored.cycles.some((c) => c.id === cycle.id);
+      const prev = baseFor(stored, exists);
       const nextCycles = exists
         ? prev.cycles.map((c) => (c.id === cycle.id ? cycle : c))
         : [cycle, ...prev.cycles];
       return {
         ...prev,
         cycles: nextCycles.sort((a, b) => b.startDate.localeCompare(a.startDate)),
-        isDemoData: exists ? prev.isDemoData : false,
         changesSinceExport: (prev.changesSinceExport ?? 0) + 1,
       };
     });
-    showToast(editingCycle ? 'Periodo actualizado.' : 'Periodo guardado en este navegador.');
+    showToast(editingCycle ? 'Periodo actualizado.' : savedMessage('Periodo guardado.', false));
   };
 
   const handleDeleteCycle = (id: string) => {
@@ -184,9 +254,10 @@ export default function App() {
   };
 
   const handleSaveDailyLog = (log: DailyLog) => {
-    setData((prev) => {
+    setData((stored) => {
+      const exists = (stored.dailyLogs ?? []).some((l) => l.id === log.id);
+      const prev = baseFor(stored, exists);
       const current = prev.dailyLogs ?? [];
-      const exists = current.some((l) => l.id === log.id);
       const sameDateOther = !exists ? current.find((l) => l.date === log.date) : undefined;
       let nextLogs: DailyLog[];
       if (exists) {
@@ -201,11 +272,10 @@ export default function App() {
       return {
         ...prev,
         dailyLogs: nextLogs.sort((a, b) => b.date.localeCompare(a.date)),
-        isDemoData: exists ? prev.isDemoData : false,
         changesSinceExport: (prev.changesSinceExport ?? 0) + 1,
       };
     });
-    showToast(editingDailyLog ? 'Registro diario actualizado.' : 'Registro diario guardado.');
+    showToast(editingDailyLog ? 'Registro diario actualizado.' : savedMessage('Registro diario guardado.', false));
   };
 
   const handleDeleteDailyLog = (id: string) => {
@@ -232,18 +302,8 @@ export default function App() {
   };
 
   const handleClearAll = () => {
-    setData({
-      version: 2,
-      exportedAt: new Date().toISOString(),
-      lastExportedAt: undefined,
-      changesSinceExport: 0,
-      migraines: [],
-      cycles: [],
-      dailyLogs: [],
-      settings: { ...DEFAULT_SETTINGS },
-      isDemoData: false,
-    });
-    showToast('Se vaciaron todos los registros locales.');
+    setData(createEmptyPayload());
+    showToast('Listo: no queda ningún registro guardado.');
   };
 
   const handleExportJson = () => {
@@ -262,7 +322,7 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen bg-[#F6F7F9] dark:bg-[#0D141A] text-[#14212B] dark:text-[#EAF0F5] flex flex-col lg:flex-row">
+    <div className="min-h-screen print:min-h-0 print:bg-white bg-[#F6F7F9] dark:bg-[#0D141A] text-[#14212B] dark:text-[#EAF0F5] flex flex-col lg:flex-row">
       {/* Desktop Sidebar */}
       <aside className="no-print hidden lg:flex lg:w-[248px] lg:shrink-0 lg:flex-col lg:justify-between bg-white dark:bg-[#111920] border-r border-[#E3E7EC] dark:border-[#24313C] sticky top-0 h-screen p-5">
         <div className="space-y-8">
@@ -376,8 +436,47 @@ export default function App() {
       </header>
 
       {/* Main Content Area */}
-      <main className="flex-1 min-w-0 px-4 sm:px-6 lg:px-10 py-6 lg:py-9 pb-24 lg:pb-12">
+      <main className="flex-1 min-w-0 px-4 sm:px-6 lg:px-10 py-6 lg:py-9 pb-24 lg:pb-12 print:p-0">
         <div className="max-w-[1160px] mx-auto">
+          {saveFailed && (
+            <Notice tone="error">
+              <strong>Tus cambios no se están guardando.</strong> El navegador bloquea el
+              almacenamiento o no queda espacio. Descarga un respaldo antes de cerrar.
+              <NoticeButton onClick={handleExportJson}>Descargar respaldo</NoticeButton>
+            </Notice>
+          )}
+          {recoveryCopy && (
+            <Notice tone="error">
+              <strong>Algunos registros guardados no se pudieron leer.</strong> Se han recuperado los
+              demás y se conserva una copia intacta del original.
+              <NoticeButton
+                onClick={() =>
+                  triggerDownload(
+                    recoveryCopy,
+                    `ciclo-y-calma-copia-original-${getTodayIso()}.json`,
+                    'application/json;charset=utf-8'
+                  )
+                }
+              >
+                Descargar copia
+              </NoticeButton>
+              <NoticeButton
+                onClick={() => {
+                  discardRecoveryCopy();
+                  setRecoveryCopy(null);
+                }}
+              >
+                Descartar copia
+              </NoticeButton>
+            </Notice>
+          )}
+          {data.isDemoData && (
+            <Notice tone="info" printable>
+              <strong>Datos de ejemplo.</strong> Las crisis y los periodos que ves son inventados. Se
+              retiran solos en cuanto guardes tu primer registro.
+              <NoticeButton onClick={handleClearAll}>Empezar con mis datos</NoticeButton>
+            </Notice>
+          )}
           {view === 'resumen' && (
             <ResumenView
               summary={summary}
@@ -385,7 +484,6 @@ export default function App() {
               cycles={data.cycles}
               settings={data.settings}
               backupReminder={backupReminder}
-              isDemoData={data.isDemoData}
               isDark={isDark}
               onNewMigraine={() => openNewMigraine()}
               onNewCycle={() => openNewCycle()}
@@ -493,6 +591,7 @@ export default function App() {
         open={cycleModalOpen}
         initialStartDate={prefillCycleDate}
         editing={editingCycle}
+        cycles={data.isDemoData && !editingCycle ? [] : data.cycles}
         onClose={() => setCycleModalOpen(false)}
         onSave={handleSaveCycle}
       />
@@ -501,6 +600,7 @@ export default function App() {
         open={dailyModalOpen}
         initialDate={prefillDailyDate}
         editing={editingDailyLog}
+        dailyLogs={data.isDemoData && !editingDailyLog ? [] : data.dailyLogs ?? []}
         onClose={() => setDailyModalOpen(false)}
         onSave={handleSaveDailyLog}
       />
@@ -515,7 +615,7 @@ export default function App() {
         <div
           role="status"
           aria-live="polite"
-          className="no-print fixed bottom-20 lg:bottom-6 right-4 lg:right-6 z-50 bg-[#14212B] dark:bg-[#233443] text-white text-[13px] font-medium px-4 py-2.5 rounded-lg shadow-lg max-w-sm border border-transparent dark:border-[#3A4D5E]"
+          className="no-print fixed bottom-20 lg:bottom-6 left-4 sm:left-auto right-4 lg:right-6 z-50 bg-[#14212B] dark:bg-[#233443] text-white text-[13px] font-medium px-4 py-2.5 rounded-lg shadow-lg max-w-sm border border-transparent dark:border-[#3A4D5E]"
         >
           {toast}
         </div>

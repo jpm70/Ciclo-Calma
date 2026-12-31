@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { AlignedDayBin, UserSettings } from '../types';
+import { hasEstimatedPhases } from '../constants';
 import { formatDayMonthEs } from '../utils/dates';
 
 interface HormonalChartProps {
@@ -16,7 +17,10 @@ export function HormonalChart({
   isDark = false,
 }: HormonalChartProps) {
   const [selectedOffset, setSelectedOffset] = useState<number | null>(null);
-  const [showHormoneCurves, setShowHormoneCurves] = useState(true);
+  const [curvesOn, setShowHormoneCurves] = useState(true);
+  // The reference curves and ovulation describe a natural cycle only.
+  const naturalCycle = hasEstimatedPhases(settings.contraceptiveMethod);
+  const showHormoneCurves = curvesOn && naturalCycle;
 
   const width = 760;
   const height = 286;
@@ -98,18 +102,20 @@ export function HormonalChart({
             Desde 7 días antes del inicio hasta 21 días después. Pasa el cursor o pulsa una barra para ver el detalle.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => setShowHormoneCurves((prev) => !prev)}
-          aria-pressed={showHormoneCurves}
-          className={`self-start shrink-0 whitespace-nowrap text-[12px] font-medium px-3 py-1.5 rounded-lg border transition-colors ${
-            showHormoneCurves
-              ? 'bg-[#14212B] dark:bg-[#EAF0F5] text-white dark:text-[#0D141A] border-[#14212B] dark:border-[#EAF0F5]'
-              : 'bg-white dark:bg-[#1B2630] text-[#556270] dark:text-[#9BA8B4] border-[#CBD2DA] dark:border-[#30404D] hover:text-[#14212B] dark:hover:text-[#EAF0F5]'
-          }`}
-        >
-          {showHormoneCurves ? 'Ocultar curvas hormonales' : 'Mostrar curvas hormonales'}
-        </button>
+        {naturalCycle && (
+          <button
+            type="button"
+            onClick={() => setShowHormoneCurves((prev) => !prev)}
+            aria-pressed={showHormoneCurves}
+            className={`self-start shrink-0 whitespace-nowrap text-[12px] font-medium px-3 py-1.5 rounded-lg border transition-colors ${
+              showHormoneCurves
+                ? 'bg-[#14212B] dark:bg-[#EAF0F5] text-white dark:text-[#0D141A] border-[#14212B] dark:border-[#EAF0F5]'
+                : 'bg-white dark:bg-[#1B2630] text-[#556270] dark:text-[#9BA8B4] border-[#CBD2DA] dark:border-[#30404D] hover:text-[#14212B] dark:hover:text-[#EAF0F5]'
+            }`}
+          >
+            {showHormoneCurves ? 'Ocultar curvas hormonales' : 'Mostrar curvas hormonales'}
+          </button>
+        )}
       </div>
 
       <div className="w-full overflow-x-auto">
@@ -142,7 +148,7 @@ export function HormonalChart({
               </g>
             )}
 
-            {ovStartIdx >= 0 && ovEndIdx >= ovStartIdx && (
+            {naturalCycle && ovStartIdx >= 0 && ovEndIdx >= ovStartIdx && (
               <g>
                 <rect
                   x={padLeft + ovStartIdx * stepX}
@@ -227,7 +233,7 @@ export function HormonalChart({
               const isMenstrual =
                 bin.offset >= -settings.windowDaysBefore &&
                 bin.offset <= settings.windowDaysAfter;
-              const isOv = Math.abs(bin.offset - ovulationOffset) <= 1;
+              const isOv = naturalCycle && Math.abs(bin.offset - ovulationOffset) <= 1;
               const isSelected = selectedOffset === bin.offset;
               const barHeight = bin.count > 0 ? padTop + plotH - yCount(bin.count) : 0;
               const barFill = isMenstrual
@@ -329,16 +335,18 @@ export function HormonalChart({
             <span className="w-2.5 h-2.5 rounded-[2px] bg-[#B84A62]" aria-hidden="true" />
             Ventana menstrual
           </span>
-          <span className="inline-flex items-center gap-2">
-            <span className="w-2.5 h-2.5 rounded-[2px] bg-[#2E7466]" aria-hidden="true" />
-            Ventana ovulatoria
-          </span>
+          {naturalCycle && (
+            <span className="inline-flex items-center gap-2">
+              <span className="w-2.5 h-2.5 rounded-[2px] bg-[#2E7466]" aria-hidden="true" />
+              Ventana ovulatoria
+            </span>
+          )}
           <span className="inline-flex items-center gap-2">
             <span
               className="w-2.5 h-2.5 rounded-[2px] bg-[#355275] dark:bg-[#6489B3]"
               aria-hidden="true"
             />
-            Otras fases
+            Otros días
           </span>
           {showHormoneCurves && (
             <>
@@ -374,7 +382,9 @@ export function HormonalChart({
             </span>
           ) : (
             <span className="text-[#788492] dark:text-[#9BA8B4]">
-              Curvas hormonales orientativas para un ciclo típico.
+              {naturalCycle
+                ? 'Curvas orientativas de un ciclo típico, no son mediciones tuyas.'
+                : 'Con tu método hormonal no se estiman ovulación ni curvas.'}
             </span>
           )}
         </div>

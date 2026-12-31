@@ -10,7 +10,7 @@ import type { MigraineRecord, PeriodCycle, UserSettings } from '../types';
 import { addDays, formatShortDateEs, getTodayIso } from '../utils/dates';
 import {
   computeCorrelationSummary,
-  getCycleContextForDate,
+  getCrisisContext,
 } from '../utils/hormonalAnalysis';
 
 interface InformeViewProps {
@@ -155,7 +155,7 @@ export function InformeView({ migraines, cycles, settings }: InformeViewProps) {
           <div>
             <p className="text-[12px] text-[#788492] dark:text-[#9BA8B4]">En ventana menstrual</p>
             <p className="text-[24px] font-semibold font-mono tabular-nums text-[#B84A62] mt-0.5">
-              {summary.totalCycles > 0 && summary.totalMigraines > 0
+              {summary.hormonalCount + summary.nonHormonalCount > 0
                 ? `${summary.hormonalPercentage}%`
                 : '—'}
             </p>
@@ -308,7 +308,7 @@ export function InformeView({ migraines, cycles, settings }: InformeViewProps) {
                 </thead>
                 <tbody className="divide-y divide-[#ECEFF3] dark:divide-[#24313C]">
                   {filteredMigraines.map((m) => {
-                    const ctx = getCycleContextForDate(m.date, filteredCycles, settings);
+                    const ctx = getCrisisContext(m.date, filteredCycles, settings);
                     return (
                       <tr key={m.id} className="print-avoid-break">
                         <td className="py-2 pr-3 font-mono tabular-nums whitespace-nowrap text-[#14212B] dark:text-[#EAF0F5]">
